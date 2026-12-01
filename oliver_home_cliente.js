@@ -73,6 +73,7 @@ const MENU = [
     { href: "itens_resolver.html", label: "Correções", icon: "fa-list-check", key: "itensResolver", padrao: true, sec: "Gestão" },
     { href: "indicadores.html", label: "Meus Indicadores", icon: "fa-gauge-high", clienteOnly: true, sec: "Gestão" },
     { href: "fluxo_caixa.html", label: "Fluxo de Caixa", icon: "fa-chart-line", key: "fluxoCaixa", padrao: true, sec: "Financeiro & Caixa" },
+    { href: "pagamentos.html", label: "Pagamentos (clientes)", icon: "fa-file-invoice-dollar", consultoria: true, sec: "Financeiro & Caixa" },
     { href: "notas.html", label: "Notas & Comprovantes", icon: "fa-receipt", key: "notasFiscais", padrao: false, sec: "Financeiro & Caixa" },
     { href: "fechamento.html", label: "Fechamento de Caixa", icon: "fa-cash-register", key: "fechamentoCaixa", padrao: false, sec: "Financeiro & Caixa" },
     { href: "calculo_margem.html", label: "Margens & CMV", icon: "fa-calculator", key: "calculoMargem", padrao: false, sec: "Financeiro & Caixa" },
