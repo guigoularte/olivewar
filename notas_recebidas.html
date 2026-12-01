@@ -43,15 +43,42 @@
             const quens = [...new Set(notas.map(n => n.clienteNome || "—"))].sort();
             const sel = document.getElementById('filtro');
             quens.forEach(q => { const o = document.createElement('option'); o.value = q; o.textContent = q; sel.appendChild(o); });
+            // Meses disponíveis (do mais recente ao mais antigo)
+            const meses = [...new Set(notas.map(n => (n.data || n.criadoEm || "").slice(0, 7)).filter(Boolean))].sort().reverse();
+            const selM = document.getElementById('filtro-mes');
+            meses.forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = mesLabel(m); selM.appendChild(o); });
             render();
         }
 
+        const mesLabel = (ym) => { try { const d = new Date(ym + "-01T00:00:00"); return d.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }); } catch (e) { return ym; } };
+
         window.render = () => {
             const fq = document.getElementById('filtro').value;
-            const lista = notas.filter(n => !fq || (n.clienteNome || "—") === fq);
+            const fm = document.getElementById('filtro-mes').value;
+            const lista = notas.filter(n => (!fq || (n.clienteNome || "—") === fq) && (!fm || (n.data || n.criadoEm || "").slice(0, 7) === fm));
             document.getElementById('contador').innerText = lista.length + " nota(s)";
+
+            // Resumo / análise do conteúdo do filtro atual
+            const res = document.getElementById('resumo');
+            if (lista.length) {
+                const total = lista.reduce((s, n) => s + (Number(n.valor) || 0), 0);
+                const semValor = lista.filter(n => !(Number(n.valor) > 0)).length;
+                const porForn = {};
+                lista.forEach(n => { const k = (n.fornecedor || "Sem descrição").trim(); porForn[k] = porForn[k] || { v: 0, q: 0 }; porForn[k].v += Number(n.valor) || 0; porForn[k].q++; });
+                const topo = Object.entries(porForn).sort((a, b) => b[1].v - a[1].v).slice(0, 8);
+                const periodo = fm ? mesLabel(fm) : "todo o período";
+                res.innerHTML =
+                    `<div class="flex items-center justify-between mb-1.5"><span class="font-black text-slate-800 capitalize">${esc(fq || "Todos os clientes")} · ${esc(periodo)}</span></div>
+                     <div class="flex justify-between py-0.5"><span class="text-slate-500">Notas enviadas</span><b class="text-slate-800">${lista.length}</b></div>
+                     <div class="flex justify-between py-0.5"><span class="text-slate-500">Valor total</span><b class="text-emerald-700">${brl(total)}</b></div>
+                     ${semValor ? `<div class="flex justify-between py-0.5"><span class="text-amber-600">Sem valor informado</span><b class="text-amber-700">${semValor}</b></div>` : ""}
+                     <div class="mt-2 pt-2 border-t border-slate-100"><p class="text-[10px] font-bold text-slate-400 uppercase mb-1">Por fornecedor / tipo</p>
+                     ${topo.map(([k, o]) => `<div class="flex justify-between py-0.5"><span class="text-slate-600 truncate pr-2">${esc(k)} <span class="text-slate-400">(${o.q})</span></span><b class="text-slate-800 shrink-0">${brl(o.v)}</b></div>`).join("")}</div>`;
+                res.classList.remove('hidden');
+            } else { res.classList.add('hidden'); }
+
             const c = document.getElementById('lista');
-            if (lista.length === 0) { c.innerHTML = '<p class="text-sm text-slate-400 text-center mt-8">Nenhuma nota recebida.</p>'; return; }
+            if (lista.length === 0) { c.innerHTML = '<p class="text-sm text-slate-400 text-center mt-8">Nenhuma nota neste filtro.</p>'; return; }
             c.innerHTML = lista.map(n => {
                 const ehPdf = n.arquivoTipo === "pdf" || String(n.foto || "").startsWith("data:application/pdf");
                 const thumb = ehPdf
@@ -127,9 +154,15 @@
                 <h1 class="text-base font-black text-blue-950">Notas Recebidas</h1>
                 <div class="w-8"></div>
             </div>
-            <select id="filtro" onchange="render()" class="w-full p-2 border rounded-lg text-xs mb-2 outline-none focus:ring-2 focus:ring-orange-400">
-                <option value="">Todos os clientes</option>
-            </select>
+            <div class="grid grid-cols-2 gap-2 mb-2">
+                <select id="filtro" onchange="render()" class="w-full p-2 border rounded-lg text-xs outline-none focus:ring-2 focus:ring-orange-400">
+                    <option value="">Todos os clientes</option>
+                </select>
+                <select id="filtro-mes" onchange="render()" class="w-full p-2 border rounded-lg text-xs outline-none focus:ring-2 focus:ring-orange-400">
+                    <option value="">Todos os meses</option>
+                </select>
+            </div>
+            <div id="resumo" class="hidden bg-white rounded-xl border border-slate-200 p-3 mb-2 text-xs"></div>
             <p id="contador" class="text-[11px] text-slate-500 mb-2">Carregando...</p>
             <div id="lista"></div>
         </div>
