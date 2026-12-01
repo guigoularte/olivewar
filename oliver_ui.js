@@ -347,10 +347,19 @@
             + '<p style="text-align:center;font-size:13px;color:#64748b;margin:0 0 14px;line-height:1.4">Você tem ' + vencidas.length + ' fatura(s) vencida(s) com a consultoria. Regularize para continuar usando o Oliver tranquilo.</p>'
             + '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:14px;padding:8px 12px;margin-bottom:14px">' + linhas
             + '<div style="display:flex;justify-content:space-between;border-top:1px solid #fecaca;margin-top:4px;padding-top:6px;font-weight:800;color:#991b1b;font-size:14px"><span>Total em aberto</span><span>' + brl(total) + '</span></div></div>'
+            + '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:10px 12px;margin-bottom:12px">'
+            + '<p style="font-size:12px;color:#475569;margin:0 0 2px">Pague via <b style="color:#059669">Pix</b> · Chave CNPJ:</p>'
+            + '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><code style="font-size:14px;font-weight:800;color:#0f172a">60.283.337/0001-85</code>'
+            + '<button id="oliver-copiar-pix" style="font-size:11px;font-weight:700;color:#059669;background:#fff;border:1px solid #86efac;border-radius:10px;padding:6px 10px;cursor:pointer">Copiar</button></div></div>'
             + '<a href="' + waDaConsultoria() + '" target="_blank" rel="noopener" style="display:block;text-align:center;background:#dc2626;color:#fff;font-weight:700;padding:13px;border-radius:14px;text-decoration:none;margin-bottom:8px">Falar com a consultoria</a>'
             + '<button id="oliver-cobranca-fechar" style="width:100%;background:none;border:0;color:#94a3b8;font-size:13px;font-weight:600;cursor:pointer;padding:6px">Continuar mesmo assim</button>'
             + '</div>';
         document.body.appendChild(ov);
+        var cp = document.getElementById("oliver-copiar-pix");
+        if (cp) cp.addEventListener("click", function () {
+            try { navigator.clipboard.writeText("60283337000185"); } catch (e) {}
+            cp.textContent = "Copiado ✓"; setTimeout(function () { cp.textContent = "Copiar"; }, 1600);
+        });
         var f = document.getElementById("oliver-cobranca-fechar");
         if (f) f.addEventListener("click", function () { ov.remove(); });
     }

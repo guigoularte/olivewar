@@ -16,6 +16,9 @@ const num = (v) => { const n = parseFloat(String(v).replace(",", ".")); return i
 const ymdLocal = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 // Painel/modal de cobrança do cliente: dormente até esta data (liga na virada do mês).
 const COBRANCA_ATIVA_EM = "2026-12-01";
+// Chave Pix da consultoria para pagamento (CNPJ).
+const PIX_CHAVE_FMT = "60.283.337/0001-85";
+const PIX_CHAVE = "60283337000185";
 const mesAnterior = (mes) => { const [a, m] = mes.split("-").map(Number); const d = new Date(a, m - 2, 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
 
 // WhatsApp da consultoria (usa o telefone do branding; cai no suporte do Oliver se não houver)
@@ -349,6 +352,13 @@ export async function renderHomeCliente(opts) {
                     <h2 class="text-sm font-extrabold text-rose-800">Pagamento pendente com a consultoria</h2>
                     <p class="text-[11px] text-rose-600">${vencidas.length} fatura(s) vencida(s) · total em aberto ${brl(total)}</p>
                     <div class="mt-2 space-y-1">${linhas}</div>
+                    <div class="mt-2.5 bg-white border border-rose-100 rounded-xl p-2.5">
+                        <p class="text-[11px] text-slate-500">Pague via <b class="text-emerald-600"><i class="fa-brands fa-pix"></i> Pix</b> · Chave CNPJ:</p>
+                        <div class="flex items-center justify-between gap-2 mt-0.5">
+                            <code class="text-[13px] font-bold text-slate-800 tracking-tight">${PIX_CHAVE_FMT}</code>
+                            <button data-el="copiar-pix" data-pix="${PIX_CHAVE}" class="text-[11px] font-bold text-rose-600 border border-rose-300 rounded-lg px-2.5 py-1 hover:bg-rose-50"><i class="fa-regular fa-copy"></i> Copiar</button>
+                        </div>
+                    </div>
                     <div class="mt-2.5 flex gap-2">
                         ${linkPag ? `<a href="${esc(linkPag)}" target="_blank" rel="noopener" class="flex-1 text-center bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs">Pagar agora</a>` : ""}
                         <button data-el="cobranca-wpp" class="flex-1 ${linkPag ? "bg-white text-rose-700 border border-rose-300" : "bg-rose-600 hover:bg-rose-700 text-white"} font-bold py-2 rounded-xl text-xs">Falar com a consultoria</button>
@@ -1145,6 +1155,14 @@ export async function renderHomeCliente(opts) {
     }
 
     function wire(root) {
+        // Painel de cobrança: copiar a chave Pix
+        const copPix = root.querySelector('[data-el="copiar-pix"]');
+        if (copPix) copPix.addEventListener("click", async () => {
+            try { await navigator.clipboard.writeText(copPix.getAttribute("data-pix") || PIX_CHAVE); } catch (e) {}
+            copPix.innerHTML = '<i class="fa-solid fa-check"></i> Copiado';
+            setTimeout(() => { copPix.innerHTML = '<i class="fa-regular fa-copy"></i> Copiar'; }, 1600);
+        });
+
         // Painel de cobrança: falar com a consultoria pelo WhatsApp sobre as faturas
         const cobWpp = root.querySelector('[data-el="cobranca-wpp"]');
         if (cobWpp) cobWpp.addEventListener("click", () => {
