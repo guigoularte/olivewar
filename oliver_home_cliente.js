@@ -14,6 +14,8 @@ const brl = (n) => Number(n || 0).toLocaleString("pt-BR", { style: "currency", c
 const num = (v) => { const n = parseFloat(String(v).replace(",", ".")); return isNaN(n) ? 0 : n; };
 // Data LOCAL (evita o bug de fuso do toISOString, que à noite joga para o dia seguinte)
 const ymdLocal = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+// Painel/modal de cobrança do cliente: dormente até esta data (liga na virada do mês).
+const COBRANCA_ATIVA_EM = "2026-12-01";
 const mesAnterior = (mes) => { const [a, m] = mes.split("-").map(Number); const d = new Date(a, m - 2, 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
 
 // WhatsApp da consultoria (usa o telefone do branding; cai no suporte do Oliver se não houver)
@@ -147,12 +149,23 @@ export async function renderHomeCliente(opts) {
     const ehConsultor = !!opts.souConsultoria && !!empresaId && !isDesktop;
     let campoData = null;
     let notifs = []; // central do sino (usuarios/{uid}/notificacoes)
+    let cobrancasCli = []; // faturas do cliente com a consultoria (empresas/{id}/cobrancas, clienteId == uid)
 
     async function carregarNotifs() {
         try {
             const s = await getDocs(query(collection(db, "usuarios", uid, "notificacoes"), orderBy("criadoEm", "desc"), limit(30)));
             return s.docs.map((d) => ({ id: d.id, ...d.data() }));
         } catch (e) { console.error("notificacoes:", e); return []; }
+    }
+
+    // Faturas em aberto do cliente (cobrança da consultoria ligada a ele por clienteId).
+    async function carregarCobrancasCliente() {
+        if (opts.souConsultoria || !empresaId) return [];
+        if (ymdLocal() < COBRANCA_ATIVA_EM) return []; // só entra na virada do mês
+        try {
+            const s = await getDocs(query(collection(db, "empresas", empresaId, "cobrancas"), where("clienteId", "==", uid)));
+            return s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((c) => c.status !== "pago");
+        } catch (e) { console.error("cobrancas cliente:", e); return []; }
     }
 
     // Carrega o CRM da empresa para o Modo Campo (reusa crm_contatos / crm_compromissos / crm_pendencias).
@@ -300,6 +313,38 @@ export async function renderHomeCliente(opts) {
             <textarea data-el="recado-txt" rows="2" placeholder="Escreva aqui…" class="w-full mt-2.5 p-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-orange-300 resize-none"></textarea>
             <button data-el="recado-enviar" class="w-full mt-2 bg-orange-500 hover:bg-orange-600 text-white font-bold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2"><i class="fa-solid fa-paper-plane"></i>Enviar à consultoria</button>
             <p data-el="recado-status" class="text-[11px] text-center text-slate-500 mt-1.5"></p>
+        </div>`;
+    }
+
+    // Painel de cobrança do cliente: só aparece quando ele tem fatura VENCIDA com a consultoria.
+    function painelCobrancaHtml() {
+        if (opts.souConsultoria || !empresaId || !cobrancasCli.length) return "";
+        const hoje = ymdLocal();
+        const vencidas = cobrancasCli.filter((c) => c.vencimento && c.vencimento < hoje);
+        if (!vencidas.length) return "";
+        const total = cobrancasCli.reduce((s, c) => s + Number(c.valor || 0), 0);
+        const ordenadas = cobrancasCli.slice().sort((a, b) => (a.vencimento || "").localeCompare(b.vencimento || ""));
+        const linkPag = (cobrancasCli.find((c) => c.linkPagamento) || {}).linkPagamento || "";
+        const linhas = ordenadas.slice(0, 5).map((c) => {
+            const atras = c.vencimento && c.vencimento < hoje;
+            return `<div class="flex items-center justify-between text-[12px] bg-white/70 rounded-lg px-2.5 py-1.5 border border-rose-100">
+                <span class="${atras ? "text-rose-700 font-semibold" : "text-slate-600"}">Venc. ${brDate(c.vencimento)}${atras ? " · vencida" : ""}</span>
+                <strong class="text-slate-800">${brl(c.valor)}</strong></div>`;
+        }).join("");
+        return `
+        <div class="bg-rose-50 border border-rose-200 rounded-3xl p-4 shadow-sm">
+            <div class="flex items-start gap-3">
+                <div class="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0"><i class="fa-solid fa-file-invoice-dollar"></i></div>
+                <div class="flex-1 min-w-0">
+                    <h2 class="text-sm font-extrabold text-rose-800">Pagamento pendente com a consultoria</h2>
+                    <p class="text-[11px] text-rose-600">${vencidas.length} fatura(s) vencida(s) · total em aberto ${brl(total)}</p>
+                    <div class="mt-2 space-y-1">${linhas}</div>
+                    <div class="mt-2.5 flex gap-2">
+                        ${linkPag ? `<a href="${esc(linkPag)}" target="_blank" rel="noopener" class="flex-1 text-center bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs">Pagar agora</a>` : ""}
+                        <button data-el="cobranca-wpp" class="flex-1 ${linkPag ? "bg-white text-rose-700 border border-rose-300" : "bg-rose-600 hover:bg-rose-700 text-white"} font-bold py-2 rounded-xl text-xs">Falar com a consultoria</button>
+                    </div>
+                </div>
+            </div>
         </div>`;
     }
 
@@ -487,6 +532,7 @@ export async function renderHomeCliente(opts) {
             </div>`;
 
         return `
+            ${painelCobrancaHtml() ? `<div class="mb-6">${painelCobrancaHtml()}</div>` : ""}
             ${banner}
             ${recadoBoxHtml() ? `<div class="mb-6">${recadoBoxHtml()}</div>` : ""}
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -696,7 +742,7 @@ export async function renderHomeCliente(opts) {
             </div>`;
         const paneCockpit = (ehConsultor && campoData)
             ? htmlCampoPane(campoData)
-            : `<div data-pane="cockpit" class="space-y-3.5">${banner}${recadoBoxHtml()}${captura}${fila}${saude}</div>`;
+            : `<div data-pane="cockpit" class="space-y-3.5">${painelCobrancaHtml()}${banner}${recadoBoxHtml()}${captura}${fila}${saude}</div>`;
 
         // --- Aba Menu (todas as funções permitidas) ---
         let perms; try { perms = JSON.parse(localStorage.getItem("oliverPerms")) || { master: false, func: {} }; } catch (e) { perms = { master: false, func: {} }; }
@@ -1006,6 +1052,7 @@ export async function renderHomeCliente(opts) {
         const d = await carregarDados();
         if (ehConsultor) { try { campoData = await carregarCampo(); } catch (e) { console.error("Modo Campo:", e); campoData = null; } }
         if (!isDesktop) { try { notifs = await carregarNotifs(); } catch (e) { notifs = []; } }
+        if (!opts.souConsultoria && empresaId) { try { cobrancasCli = await carregarCobrancasCliente(); } catch (e) { cobrancasCli = []; } }
         if (isDesktop) {
             mount.innerHTML = htmlDesktop(d);
             wire(mount);
@@ -1084,6 +1131,12 @@ export async function renderHomeCliente(opts) {
     }
 
     function wire(root) {
+        // Painel de cobrança: falar com a consultoria pelo WhatsApp sobre as faturas
+        const cobWpp = root.querySelector('[data-el="cobranca-wpp"]');
+        if (cobWpp) cobWpp.addEventListener("click", () => {
+            window.open(waLink(consultoriaTel, `Olá! Sou ${nome || "cliente do Oliver"} e gostaria de regularizar as faturas em aberto.`), "_blank", "noopener");
+        });
+
         // "Fale com a consultoria": o cliente manda um recado/relato do dia
         const recBtn = root.querySelector('[data-el="recado-enviar"]');
         if (recBtn) recBtn.addEventListener("click", async () => {

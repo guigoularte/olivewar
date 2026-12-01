@@ -282,6 +282,70 @@
         document.body.classList.toggle("oliver-dt", window.innerWidth >= 1024);
     }
 
+    function hojeLocalStr() {
+        var d = new Date();
+        return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    }
+
+    // Cliente devedor: em QUALQUER tela interna (menos a home, que já tem o painel fixo),
+    // interrompe o fluxo com um aviso quando há fatura vencida com a consultoria.
+    var COBRANCA_ATIVA_EM = "2026-12-01"; // dormente até a virada do mês
+    function checarCobrancaCliente(pagina, semSidebar) {
+        if (semSidebar || pagina === "app.html") return;
+        if (hojeLocalStr() < COBRANCA_ATIVA_EM) return; // só entra na virada do mês
+        var p = perms();
+        if (p.master || (p.func && p.func.relatorios)) return; // consultoria não recebe cobrança
+        Promise.all([
+            import("https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js"),
+            import("https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js"),
+            import("https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js")
+        ]).then(function (m) {
+            var appMod = m[0], authMod = m[1], fs = m[2];
+            var apps = appMod.getApps ? appMod.getApps() : [];
+            if (!apps.length) return;
+            var app = apps[0], auth = authMod.getAuth(app), db = fs.getFirestore(app);
+            authMod.onAuthStateChanged(auth, function (user) {
+                if (!user) return;
+                fs.getDoc(fs.doc(db, "usuarios", user.uid)).then(function (us) {
+                    var d = us.exists() ? us.data() : {};
+                    if (!d.empresaId) return;
+                    fs.getDocs(fs.query(fs.collection(db, "empresas", d.empresaId, "cobrancas"), fs.where("clienteId", "==", user.uid)))
+                        .then(function (snap) {
+                            var hoje = hojeLocalStr(), abertas = [], vencidas = [];
+                            snap.forEach(function (x) { var c = x.data(); if (c.status === "pago") return; abertas.push(c); if (c.vencimento && c.vencimento < hoje) vencidas.push(c); });
+                            if (vencidas.length) mostrarModalCobranca(abertas, vencidas, hoje);
+                        }).catch(function () {});
+                }).catch(function () {});
+            });
+        }).catch(function () {});
+    }
+
+    function mostrarModalCobranca(abertas, vencidas, hoje) {
+        if (document.getElementById("oliver-cobranca-modal")) return;
+        var brl = function (n) { return Number(n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }); };
+        var brd = function (s) { return (s || "").slice(0, 10).split("-").reverse().join("/"); };
+        var total = abertas.reduce(function (s, c) { return s + Number(c.valor || 0); }, 0);
+        var linhas = abertas.slice().sort(function (a, b) { return (a.vencimento || "").localeCompare(b.vencimento || ""); }).slice(0, 5).map(function (c) {
+            var atras = c.vencimento && c.vencimento < hoje;
+            return '<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;color:' + (atras ? "#b91c1c" : "#475569") + '"><span>Venc. ' + brd(c.vencimento) + (atras ? " · vencida" : "") + '</span><strong style="color:#1e293b">' + brl(c.valor) + '</strong></div>';
+        }).join("");
+        var ov = document.createElement("div");
+        ov.id = "oliver-cobranca-modal";
+        ov.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Inter,system-ui,sans-serif";
+        ov.innerHTML = '<div style="background:#fff;border-radius:24px;max-width:380px;width:100%;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,.3)">'
+            + '<div style="width:52px;height:52px;border-radius:14px;background:#fee2e2;color:#dc2626;display:flex;align-items:center;justify-content:center;font-size:24px;margin:0 auto 12px"><i class="fa-solid fa-file-invoice-dollar"></i></div>'
+            + '<h2 style="text-align:center;font-size:17px;font-weight:800;color:#991b1b;margin:0 0 4px">Pagamento pendente</h2>'
+            + '<p style="text-align:center;font-size:13px;color:#64748b;margin:0 0 14px;line-height:1.4">Você tem ' + vencidas.length + ' fatura(s) vencida(s) com a consultoria. Regularize para continuar usando o Oliver tranquilo.</p>'
+            + '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:14px;padding:8px 12px;margin-bottom:14px">' + linhas
+            + '<div style="display:flex;justify-content:space-between;border-top:1px solid #fecaca;margin-top:4px;padding-top:6px;font-weight:800;color:#991b1b;font-size:14px"><span>Total em aberto</span><span>' + brl(total) + '</span></div></div>'
+            + '<a href="' + waDaConsultoria() + '" target="_blank" rel="noopener" style="display:block;text-align:center;background:#dc2626;color:#fff;font-weight:700;padding:13px;border-radius:14px;text-decoration:none;margin-bottom:8px">Falar com a consultoria</a>'
+            + '<button id="oliver-cobranca-fechar" style="width:100%;background:none;border:0;color:#94a3b8;font-size:13px;font-weight:600;cursor:pointer;padding:6px">Continuar mesmo assim</button>'
+            + '</div>';
+        document.body.appendChild(ov);
+        var f = document.getElementById("oliver-cobranca-fechar");
+        if (f) f.addEventListener("click", function () { ov.remove(); });
+    }
+
     document.addEventListener("DOMContentLoaded", function () {
         var style = document.createElement("style");
         style.textContent = css;
@@ -325,5 +389,8 @@
         if (nav && nav.parentElement) nav.parentElement.insertBefore(credito, nav);
         else if (card) card.appendChild(credito);
         else document.body.appendChild(credito);
+
+        // Cliente devedor: interrompe o fluxo em qualquer função acessada por link direto.
+        checarCobrancaCliente(pagina, semSidebar);
     });
 })();

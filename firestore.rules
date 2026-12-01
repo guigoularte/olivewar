@@ -95,8 +95,11 @@ service cloud.firestore {
               && get(/databases/$(database)/documents/empresas/$(empresaId)).data.get('modulos', {}).get('prospeccao', false) == true);
       }
       // Régua de cobrança / mensalidades (faturas a receber da consultoria).
+      // A consultoria gerencia tudo; o cliente lê APENAS as faturas dele (clienteId == seu uid).
       match /cobrancas/{doc} {
-        allow read, write: if ehMaster() || membroDaEmpresa(empresaId);
+        allow read: if ehMaster() || membroDaEmpresa(empresaId)
+                    || (request.auth != null && resource.data.clienteId == request.auth.uid);
+        allow write: if ehMaster() || membroDaEmpresa(empresaId);
       }
       // Chat interno da equipe (consultores da mesma empresa + master).
       match /mensagens/{doc} {
