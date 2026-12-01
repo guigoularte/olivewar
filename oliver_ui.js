@@ -308,13 +308,22 @@
                 if (!user) return;
                 fs.getDoc(fs.doc(db, "usuarios", user.uid)).then(function (us) {
                     var d = us.exists() ? us.data() : {};
-                    if (!d.empresaId) return;
-                    fs.getDocs(fs.query(fs.collection(db, "empresas", d.empresaId, "cobrancas"), fs.where("clienteId", "==", user.uid)))
-                        .then(function (snap) {
-                            var hoje = hojeLocalStr(), abertas = [], vencidas = [];
-                            snap.forEach(function (x) { var c = x.data(); if (c.status === "pago") return; abertas.push(c); if (c.vencimento && c.vencimento < hoje) vencidas.push(c); });
+                    var orgId = d.orgId || "";
+                    function buscar(empId) {
+                        if (!empId) return;
+                        var col = fs.collection(db, "empresas", empId, "cobrancas");
+                        var consultas = [fs.getDocs(fs.query(col, fs.where("clienteId", "==", user.uid)))];
+                        if (orgId) consultas.push(fs.getDocs(fs.query(col, fs.where("orgId", "==", orgId))));
+                        Promise.all(consultas).then(function (snaps) {
+                            var hoje = hojeLocalStr(), mapa = {};
+                            snaps.forEach(function (s) { s.forEach(function (x) { mapa[x.id] = x.data(); }); });
+                            var abertas = [], vencidas = [];
+                            Object.keys(mapa).forEach(function (id) { var c = mapa[id]; if (c.status === "pago") return; abertas.push(c); if (c.vencimento && c.vencimento < hoje) vencidas.push(c); });
                             if (vencidas.length) mostrarModalCobranca(abertas, vencidas, hoje);
                         }).catch(function () {});
+                    }
+                    if (d.empresaId) buscar(d.empresaId);
+                    else if (orgId) fs.getDoc(fs.doc(db, "organizacoes", orgId)).then(function (o) { buscar(o.exists() ? (o.data().empresaId || "") : ""); }).catch(function () {});
                 }).catch(function () {});
             });
         }).catch(function () {});

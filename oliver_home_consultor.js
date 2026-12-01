@@ -57,21 +57,23 @@ export async function renderConsultorHome(opts) {
     let dadosAtuais = null;
 
     async function carregar() {
-        let contatos = [], comps = [], pend = [], cobr = [], cfg = { ...REGUA_PADRAO };
-        const [sc, sco, sp, scb, scfg] = await Promise.all([
+        let contatos = [], comps = [], pend = [], cobr = [], cfg = { ...REGUA_PADRAO }, orgs = [];
+        const [sc, sco, sp, scb, scfg, sog] = await Promise.all([
             getDocs(collection(db, "empresas", empresaId, "crm_contatos")),
             isAdmin ? getDocs(collection(db, "empresas", empresaId, "crm_compromissos"))
                 : getDocs(query(collection(db, "empresas", empresaId, "crm_compromissos"), where("funcionarioUid", "==", uid))),
             getDocs(collection(db, "empresas", empresaId, "crm_pendencias")),
             getDocs(collection(db, "empresas", empresaId, "cobrancas")),
-            getDoc(doc(db, "empresas", empresaId, "config", "regua")).catch(() => null)
+            getDoc(doc(db, "empresas", empresaId, "config", "regua")).catch(() => null),
+            getDocs(query(collection(db, "organizacoes"), where("empresaId", "==", empresaId))).catch(() => null)
         ]);
         contatos = sc.docs.map(d => ({ id: d.id, ...d.data() }));
         comps = sco.docs.map(d => ({ id: d.id, ...d.data() }));
         pend = sp.docs.map(d => ({ id: d.id, ...d.data() }));
         cobr = scb.docs.map(d => ({ id: d.id, ...d.data() }));
         if (scfg && scfg.exists()) cfg = { ...REGUA_PADRAO, ...scfg.data() };
-        return { contatos, comps, pend, cobr, cfg };
+        if (sog) orgs = sog.docs.map(d => ({ id: d.id, nome: d.data().nome || "" }));
+        return { contatos, comps, pend, cobr, cfg, orgs };
     }
 
     function montar(dados) {
@@ -188,9 +190,9 @@ export async function renderConsultorHome(opts) {
                         <option value="visita">Visita (conta na meta)</option>
                         <option value="lead">Novo lead</option>
                     </select></div>
-                <div><label class="text-[12px] font-semibold text-slate-500" data-m="lblcli">Cliente</label>
-                    <input data-m="cliente" list="cobr-clientes" placeholder="Nome do cliente / prospect" class="w-full p-2.5 border border-slate-200 rounded-xl text-sm mt-1 outline-none focus:ring-2 focus:ring-orange-300">
-                    <datalist id="cobr-clientes">${contatos.filter(c => c.nome).map(c => `<option value="${esc(c.nome)}">`).join("")}</datalist></div>
+                <div><label class="text-[12px] font-semibold text-slate-500" data-m="lblcli">Cliente ou loja</label>
+                    <input data-m="cliente" list="cobr-clientes" placeholder="Cliente, lead ou loja…" class="w-full p-2.5 border border-slate-200 rounded-xl text-sm mt-1 outline-none focus:ring-2 focus:ring-orange-300">
+                    <datalist id="cobr-clientes">${(dados.orgs || []).filter(o => o.nome).map(o => `<option value="${esc(o.nome)}">🏢 ${esc(o.nome)} (loja)</option>`).join("")}${contatos.filter(c => c.nome).map(c => `<option value="${esc(c.nome)}">`).join("")}</datalist></div>
                 <div data-m="wrapdesc"><label class="text-[12px] font-semibold text-slate-500">Descrição / próximo passo</label>
                     <input data-m="desc" placeholder="Ex.: Enviar proposta BPF" class="w-full p-2.5 border border-slate-200 rounded-xl text-sm mt-1 outline-none focus:ring-2 focus:ring-orange-300"></div>
                 <div data-m="wrapvalor" class="grid grid-cols-2 gap-2">
@@ -399,12 +401,16 @@ export async function renderConsultorHome(opts) {
         };
         tipo.onchange = ajustar;
 
-        // Ao escolher um cliente já cadastrado, puxa o WhatsApp automaticamente.
+        // Ao escolher um cliente/loja, vincula (clienteId ou orgId) e puxa o WhatsApp.
         const cliInput = modal.querySelector('[data-m="cliente"]');
         const telInput = modal.querySelector('[data-m="tel"]');
-        let clienteIdSel = "";
+        let clienteIdSel = "", orgIdSel = "";
         cliInput.oninput = () => {
-            const match = (dadosAtuais && dadosAtuais.contatos || []).find(c => (c.nome || "").toLowerCase() === cliInput.value.trim().toLowerCase());
+            const nomeDig = cliInput.value.trim().toLowerCase();
+            const org = (dadosAtuais && dadosAtuais.orgs || []).find(o => (o.nome || "").toLowerCase() === nomeDig);
+            if (org) { orgIdSel = org.id; clienteIdSel = ""; return; } // é uma loja/organização
+            orgIdSel = "";
+            const match = (dadosAtuais && dadosAtuais.contatos || []).find(c => (c.nome || "").toLowerCase() === nomeDig);
             if (match) {
                 clienteIdSel = match.usuarioUid || match.id || "";
                 if (match.telefone) { telInput.value = match.telefone; telInput.classList.add("ring-2", "ring-green-200"); setTimeout(() => telInput.classList.remove("ring-2", "ring-green-200"), 1200); }
@@ -459,12 +465,12 @@ export async function renderConsultorHome(opts) {
                     const novoStatus = modal.querySelector('[data-m="status"]').value;
                     const comp = (venc || hoje).slice(0, 7).split("-").reverse().join("/");
                     await updateDoc(doc(db, "empresas", empresaId, "cobrancas", editCobr.id), {
-                        clienteNome: cliente, clienteTel: tel, clienteId: clienteIdSel || editCobr.clienteId || "", valor, vencimento: venc || hoje, competencia: comp, status: novoStatus,
+                        clienteNome: cliente, clienteTel: tel, clienteId: orgIdSel ? "" : (clienteIdSel || editCobr.clienteId || ""), orgId: orgIdSel || editCobr.orgId || "", valor, vencimento: venc || hoje, competencia: comp, status: novoStatus,
                         dataPagamento: novoStatus === "pago" ? (editCobr.dataPagamento || hoje) : null
                     });
                 } else if (t === "cobranca") {
                     const comp = (venc || hoje).slice(0, 7).split("-").reverse().join("/");
-                    await addDoc(collection(db, "empresas", empresaId, "cobrancas"), { clienteNome: cliente, clienteTel: tel, clienteId: clienteIdSel || "", valor, competencia: comp, vencimento: venc || hoje, status: "pendente", dataPagamento: null, criadoEm: agora });
+                    await addDoc(collection(db, "empresas", empresaId, "cobrancas"), { clienteNome: cliente, clienteTel: tel, clienteId: orgIdSel ? "" : (clienteIdSel || ""), orgId: orgIdSel || "", valor, competencia: comp, vencimento: venc || hoje, status: "pendente", dataPagamento: null, criadoEm: agora });
                 } else if (t === "tarefa") {
                     await addDoc(collection(db, "empresas", empresaId, "crm_pendencias"), { titulo: desc || ("Tarefa — " + cliente), contatoNome: cliente, responsavel: resp || nome, origem: "avulsa", status: "aberto", prazo: hoje, criadoEm: agora });
                 } else if (t === "visita") {

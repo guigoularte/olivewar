@@ -160,25 +160,35 @@ export async function renderHomeCliente(opts) {
 
     // Faturas em aberto do cliente (cobrança da consultoria ligada a ele por clienteId).
     async function carregarCobrancasCliente() {
-        if (opts.souConsultoria || !empresaId) return [];
+        if (opts.souConsultoria) return [];
         if (ymdLocal() < COBRANCA_ATIVA_EM) return []; // só entra na virada do mês
+        let empId = empresaId, orgId = opts.orgId || "";
         try {
-            const s = await getDocs(query(collection(db, "empresas", empresaId, "cobrancas"), where("clienteId", "==", uid)));
-            return s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((c) => c.status !== "pago");
+            // Cliente de organização pode não ter empresaId: resolve pela org (empresaId da consultoria).
+            if (!empId && orgId) { const o = await getDoc(doc(db, "organizacoes", orgId)); if (o.exists()) empId = o.data().empresaId || ""; }
+            if (!empId) return [];
+            const consultas = [getDocs(query(collection(db, "empresas", empId, "cobrancas"), where("clienteId", "==", uid)))];
+            if (orgId) consultas.push(getDocs(query(collection(db, "empresas", empId, "cobrancas"), where("orgId", "==", orgId))));
+            const snaps = await Promise.all(consultas);
+            const mapa = {};
+            snaps.forEach((s) => s.docs.forEach((d) => { mapa[d.id] = { id: d.id, ...d.data() }; }));
+            return Object.values(mapa).filter((c) => c.status !== "pago");
         } catch (e) { console.error("cobrancas cliente:", e); return []; }
     }
 
     // Carrega o CRM da empresa para o Modo Campo (reusa crm_contatos / crm_compromissos / crm_pendencias).
     async function carregarCampo() {
-        let contatos = [], comps = [], pend = [], cobr = [], cfg = { ...REGUA_PADRAO };
-        const [sc, sco, sp, scb, scfg] = await Promise.all([
+        let contatos = [], comps = [], pend = [], cobr = [], cfg = { ...REGUA_PADRAO }, orgs = [];
+        const [sc, sco, sp, scb, scfg, sog] = await Promise.all([
             getDocs(collection(db, "empresas", empresaId, "crm_contatos")),
             opts.isAdmin ? getDocs(collection(db, "empresas", empresaId, "crm_compromissos"))
                 : getDocs(query(collection(db, "empresas", empresaId, "crm_compromissos"), where("funcionarioUid", "==", uid))),
             getDocs(collection(db, "empresas", empresaId, "crm_pendencias")),
             getDocs(collection(db, "empresas", empresaId, "cobrancas")),
-            getDoc(doc(db, "empresas", empresaId, "config", "regua")).catch(() => null)
+            getDoc(doc(db, "empresas", empresaId, "config", "regua")).catch(() => null),
+            getDocs(query(collection(db, "organizacoes"), where("empresaId", "==", empresaId))).catch(() => null)
         ]);
+        if (sog) orgs = sog.docs.map((d) => ({ id: d.id, nome: d.data().nome || "" }));
         contatos = sc.docs.map((d) => ({ id: d.id, ...d.data() }));
         comps = sco.docs.map((d) => ({ id: d.id, ...d.data() }));
         pend = sp.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -221,7 +231,7 @@ export async function renderHomeCliente(opts) {
 
         const respSet = [...new Set(contatos.map((c) => c.responsavel).filter(Boolean))];
         const clientes = contatos.filter((c) => c.nome).map((c) => ({ nome: c.nome, tel: c.telefone || "", id: c.usuarioUid || c.id || "" }));
-        return { visitas, meta: META_VISITAS, pendVenc: pendVenc.length, follow: followAtrasados.length, fila, responsaveis: respSet, clientes, cobr: cobrAbertas, aReceber, hoje, cfg };
+        return { visitas, meta: META_VISITAS, pendVenc: pendVenc.length, follow: followAtrasados.length, fila, responsaveis: respSet, clientes, orgs, cobr: cobrAbertas, aReceber, hoje, cfg };
     }
 
     // ---------- Dados do Fluxo de Caixa do próprio cliente ----------
@@ -318,7 +328,7 @@ export async function renderHomeCliente(opts) {
 
     // Painel de cobrança do cliente: só aparece quando ele tem fatura VENCIDA com a consultoria.
     function painelCobrancaHtml() {
-        if (opts.souConsultoria || !empresaId || !cobrancasCli.length) return "";
+        if (opts.souConsultoria || !cobrancasCli.length) return "";
         const hoje = ymdLocal();
         const vencidas = cobrancasCli.filter((c) => c.vencimento && c.vencimento < hoje);
         if (!vencidas.length) return "";
@@ -647,7 +657,7 @@ export async function renderHomeCliente(opts) {
                 <div>
                     <label class="text-[11px] font-semibold text-slate-500" data-s="lblcli">Cliente ou prospect</label>
                     <input data-s="cliente" list="campo-clientes" placeholder="Ex.: Padaria Central" class="w-full p-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-orange-300 mt-1">
-                    <datalist id="campo-clientes">${(campoData && campoData.clientes || []).map((c) => `<option value="${esc(c.nome)}">`).join("")}</datalist>
+                    <datalist id="campo-clientes">${(campoData && campoData.orgs || []).filter((o) => o.nome).map((o) => `<option value="${esc(o.nome)}">🏢 ${esc(o.nome)} (loja)</option>`).join("")}${(campoData && campoData.clientes || []).map((c) => `<option value="${esc(c.nome)}">`).join("")}</datalist>
                 </div>
                 <div data-s="descwrap">
                     <label class="text-[11px] font-semibold text-slate-500">Descrição / próximo passo</label>
@@ -915,9 +925,13 @@ export async function renderHomeCliente(opts) {
         // Escolheu cliente cadastrado → puxa o WhatsApp automaticamente
         const cliInput = sheet.querySelector('[data-s="cliente"]');
         const telInput = sheet.querySelector('[data-s="tel"]');
-        let clienteIdSel = "";
+        let clienteIdSel = "", orgIdSel = "";
         cliInput.oninput = () => {
-            const match = (campoData && campoData.clientes || []).find((c) => (c.nome || "").toLowerCase() === cliInput.value.trim().toLowerCase());
+            const nomeDig = cliInput.value.trim().toLowerCase();
+            const org = (campoData && campoData.orgs || []).find((o) => (o.nome || "").toLowerCase() === nomeDig);
+            if (org) { orgIdSel = org.id; clienteIdSel = ""; return; }
+            orgIdSel = "";
+            const match = (campoData && campoData.clientes || []).find((c) => (c.nome || "").toLowerCase() === nomeDig);
             if (match) { clienteIdSel = match.id || ""; if (match.tel) telInput.value = match.tel; } else { clienteIdSel = ""; }
         };
         const salvar = sheet.querySelector('[data-s="salvar"]');
@@ -938,7 +952,7 @@ export async function renderHomeCliente(opts) {
                     const comp = (venc || hoje).slice(0, 7).split("-").reverse().join("/");
                     const tel = (sheet.querySelector('[data-s="tel"]').value || "").trim();
                     await addDoc(collection(db, "empresas", empresaId, "cobrancas"), {
-                        clienteNome: cliente, clienteTel: tel, clienteId: clienteIdSel || "", valor, competencia: comp, vencimento: venc || hoje,
+                        clienteNome: cliente, clienteTel: tel, clienteId: orgIdSel ? "" : (clienteIdSel || ""), orgId: orgIdSel || "", valor, competencia: comp, vencimento: venc || hoje,
                         status: "pendente", dataPagamento: null, criadoEm: agora
                     });
                 } else if (tipo === "tarefa") {
@@ -1052,7 +1066,7 @@ export async function renderHomeCliente(opts) {
         const d = await carregarDados();
         if (ehConsultor) { try { campoData = await carregarCampo(); } catch (e) { console.error("Modo Campo:", e); campoData = null; } }
         if (!isDesktop) { try { notifs = await carregarNotifs(); } catch (e) { notifs = []; } }
-        if (!opts.souConsultoria && empresaId) { try { cobrancasCli = await carregarCobrancasCliente(); } catch (e) { cobrancasCli = []; } }
+        if (!opts.souConsultoria) { try { cobrancasCli = await carregarCobrancasCliente(); } catch (e) { cobrancasCli = []; } }
         if (isDesktop) {
             mount.innerHTML = htmlDesktop(d);
             wire(mount);
