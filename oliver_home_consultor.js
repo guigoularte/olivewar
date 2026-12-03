@@ -225,6 +225,10 @@ export async function renderConsultorHome(opts) {
             <div class="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 space-y-3">
                 <div class="flex items-center justify-between"><h3 class="text-base font-extrabold text-slate-800"><i class="fa-brands fa-whatsapp text-green-600 mr-1"></i>Régua de Cobrança</h3><button data-cm="fechar" class="w-8 h-8 rounded-full bg-slate-100 text-slate-400 font-bold">✕</button></div>
                 <label class="flex items-center gap-2 text-sm font-semibold text-slate-700"><input data-cm="ativa" type="checkbox" class="w-4 h-4"> Régua ativa (mostra quem cobrar hoje)</label>
+                <div class="bg-rose-50 border border-rose-200 rounded-xl p-2.5">
+                    <label class="flex items-center gap-2 text-sm font-semibold text-rose-800"><input data-cm="avisoCliente" type="checkbox" class="w-4 h-4"> Cobrar os clientes dentro do app</label>
+                    <p class="text-[10px] text-rose-500 mt-1">Ligado: clientes com fatura vencida veem o aviso de cobrança e são interrompidos ao abrir qualquer função. Desligado: ninguém é cobrado dentro do app (nem painel, nem bloqueio).</p>
+                </div>
                 <div><label class="text-[12px] font-semibold text-slate-500">Avisar quantos dias antes do vencimento</label>
                     <input data-cm="dias" placeholder="10, 5, 2, 0" class="w-full p-2.5 border border-slate-200 rounded-xl text-sm mt-1 outline-none focus:ring-2 focus:ring-green-300">
                     <p class="text-[10px] text-slate-400 mt-1">Separe por vírgula. Use <b>0</b> para o dia do vencimento (ex.: 10, 5, 2, 0).</p></div>
@@ -353,10 +357,14 @@ export async function renderConsultorHome(opts) {
         modal.classList.remove("hidden");
         modal.querySelectorAll('[data-cm="fechar"], [data-cm="backdrop"]').forEach(b => b.onclick = () => modal.classList.add("hidden"));
         const ativa = modal.querySelector('[data-cm="ativa"]');
+        const avisoCliente = modal.querySelector('[data-cm="avisoCliente"]');
         const dias = modal.querySelector('[data-cm="dias"]');
         const mensagem = modal.querySelector('[data-cm="mensagem"]');
         const previa = modal.querySelector('[data-cm="previa"]');
         ativa.checked = cfg.ativa !== false;
+        // Liga/desliga da cobrança no app vem do doc da empresa (cobrancaAtiva). Default: ligado.
+        avisoCliente.checked = true;
+        getDoc(doc(db, "empresas", empresaId)).then((e) => { if (e.exists()) avisoCliente.checked = e.data().cobrancaAtiva !== false; }).catch(() => {});
         dias.value = (cfg.dias || REGUA_PADRAO.dias).join(", ");
         mensagem.value = cfg.mensagem || REGUA_PADRAO.mensagem;
         const exemplo = { clienteNome: "João", valor: 250, vencimento: ymdLocal(new Date(Date.now() + 5 * 86400000)) };
@@ -371,6 +379,16 @@ export async function renderConsultorHome(opts) {
                 await setDoc(doc(db, "empresas", empresaId, "config", "regua"), {
                     ativa: ativa.checked, dias: arr.length ? arr : REGUA_PADRAO.dias, mensagem: mensagem.value, atualizadoEm: new Date().toISOString()
                 }, { merge: true });
+                // Liga/desliga da cobrança no app (doc da empresa). Pode falhar p/ quem não é dono/master — não bloqueia o resto.
+                let flagOk = true;
+                try { await setDoc(doc(db, "empresas", empresaId), { cobrancaAtiva: avisoCliente.checked }, { merge: true }); }
+                catch (e) { flagOk = false; }
+                if (!flagOk) {
+                    salvar.disabled = false;
+                    msg.textContent = "Régua salva, mas sem permissão para ligar/desligar a cobrança do app (peça ao dono/master).";
+                    msg.className = "text-[12px] text-center text-amber-600";
+                    return;
+                }
                 modal.classList.add("hidden");
                 await recarregar();
             } catch (e) { salvar.disabled = false; msg.textContent = "Erro: " + e.message; msg.className = "text-[12px] text-center text-rose-600"; }

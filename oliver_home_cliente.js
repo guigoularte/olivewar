@@ -15,8 +15,6 @@ const brl = (n) => Number(n || 0).toLocaleString("pt-BR", { style: "currency", c
 const num = (v) => { const n = parseFloat(String(v).replace(",", ".")); return isNaN(n) ? 0 : n; };
 // Data LOCAL (evita o bug de fuso do toISOString, que à noite joga para o dia seguinte)
 const ymdLocal = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-// Painel/modal de cobrança do cliente: dormente até esta data (liga na virada do mês).
-const COBRANCA_ATIVA_EM = "2026-12-01";
 // Chave Pix da consultoria para pagamento (CNPJ).
 const PIX_CHAVE_FMT = "60.283.337/0001-85";
 const PIX_CHAVE = "60283337000185";
@@ -168,12 +166,13 @@ export async function renderHomeCliente(opts) {
     // Faturas em aberto do cliente (cobrança da consultoria ligada a ele por clienteId).
     async function carregarCobrancasCliente() {
         if (opts.souConsultoria) return [];
-        if (ymdLocal() < COBRANCA_ATIVA_EM) return []; // só entra na virada do mês
         let empId = empresaId, orgId = opts.orgId || "";
         try {
             // Cliente de organização pode não ter empresaId: resolve pela org (empresaId da consultoria).
             if (!empId && orgId) { const o = await getDoc(doc(db, "organizacoes", orgId)); if (o.exists()) empId = o.data().empresaId || ""; }
             if (!empId) return [];
+            // Liga/desliga da cobrança no app (definido pela consultoria em empresas/{id}.cobrancaAtiva).
+            try { const emp = await getDoc(doc(db, "empresas", empId)); if (emp.exists() && emp.data().cobrancaAtiva === false) return []; } catch (e) {}
             const consultas = [getDocs(query(collection(db, "empresas", empId, "cobrancas"), where("clienteId", "==", uid)))];
             if (orgId) consultas.push(getDocs(query(collection(db, "empresas", empId, "cobrancas"), where("orgId", "==", orgId))));
             const snaps = await Promise.all(consultas);

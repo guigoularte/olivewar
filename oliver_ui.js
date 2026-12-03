@@ -293,10 +293,8 @@
 
     // Cliente devedor: em QUALQUER tela interna (menos a home, que já tem o painel fixo),
     // interrompe o fluxo com um aviso quando há fatura vencida com a consultoria.
-    var COBRANCA_ATIVA_EM = "2026-12-01"; // dormente até a virada do mês
     function checarCobrancaCliente(pagina, semSidebar) {
         if (semSidebar || pagina === "app.html") return;
-        if (hojeLocalStr() < COBRANCA_ATIVA_EM) return; // só entra na virada do mês
         var p = perms();
         if (p.master || (p.func && p.func.relatorios)) return; // consultoria não recebe cobrança
         Promise.all([
@@ -315,6 +313,13 @@
                     var orgId = d.orgId || "";
                     function buscar(empId) {
                         if (!empId) return;
+                        // Liga/desliga da cobrança no app (definido pela consultoria em empresas/{id}.cobrancaAtiva)
+                        fs.getDoc(fs.doc(db, "empresas", empId)).then(function (ed) {
+                            if (ed.exists() && ed.data().cobrancaAtiva === false) return; // cobrança desligada
+                            buscarCobr(empId);
+                        }).catch(function () { buscarCobr(empId); });
+                    }
+                    function buscarCobr(empId) {
                         var col = fs.collection(db, "empresas", empId, "cobrancas");
                         var consultas = [fs.getDocs(fs.query(col, fs.where("clienteId", "==", user.uid)))];
                         if (orgId) consultas.push(fs.getDocs(fs.query(col, fs.where("orgId", "==", orgId))));
