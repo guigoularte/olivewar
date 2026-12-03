@@ -115,8 +115,9 @@
                                 <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${n.categoria ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-400"}">${n.categoria ? esc(n.categoria) : "Sem categoria"}</span>
                                 ${n.essencial === true ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">● Essencial</span>' : n.essencial === false ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">○ Não essencial</span>' : ""}
                             </div>
-                            <div class="flex items-center gap-3 mt-1">
-                                <button onclick="identificar('${n.id}')" class="text-[11px] font-bold text-indigo-700 hover:text-indigo-900">🏷️ Identificar</button>
+                            <div class="flex items-center gap-3 mt-1 flex-wrap">
+                                <button onclick="lerIA('${n.id}')" class="text-[11px] font-bold text-indigo-700 hover:text-indigo-900">🔍 Ler com IA</button>
+                                <button onclick="identificar('${n.id}')" class="text-[11px] font-bold text-slate-600 hover:text-slate-900">🏷️ Identificar</button>
                                 ${souMaster ? `<button onclick="editarNota('${n.id}')" class="text-[11px] font-bold text-blue-700 hover:text-blue-900">✏️ Editar valor</button>` : ""}
                             </div>
                         </div>
@@ -162,6 +163,70 @@
                 const n = notas.find(x => x.id === idAtual); if (n) { n.categoria = cat; n.essencial = idEss; }
                 fecharId(); render();
             } catch (e) { alert("Erro ao salvar: " + e.message); }
+        };
+
+        // ---- Leitura automática (IA) de notas já enviadas ----
+        let lendoLote = false;
+        async function lerUma(n) {
+            if (!n || !n.foto) return false;
+            const tk = await auth.currentUser.getIdToken();
+            const r = await fetch("/api/ocr-nota", { method: "POST", headers: { "Authorization": "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ image: n.foto }) });
+            const j = await r.json().catch(() => ({}));
+            if (!j || !j.ok || !j.dados) return false;
+            const d = j.dados;
+            const upd = {};
+            if (d.categoria) upd.categoria = d.categoria;
+            if (typeof d.essencial === "boolean") upd.essencial = d.essencial;
+            if (d.dataEmissao) { upd.dataEmissao = d.dataEmissao; upd.data = d.dataEmissao; }
+            if (d.cnpj) upd.cnpj = d.cnpj;
+            if (d.resumoItens) upd.resumoItens = d.resumoItens;
+            if (d.fornecedor && !String(n.fornecedor || "").trim()) upd.fornecedor = d.fornecedor;
+            const valorNovo = (!(Number(n.valor) > 0) && d.valorTotal > 0) ? d.valorTotal : null;
+            if (valorNovo != null) upd.valor = valorNovo;
+            if (!Object.keys(upd).length) return false;
+            await updateDoc(doc(db, "empresas", empresaId, "notas_fiscais", n.id), upd);
+            Object.assign(n, upd);
+            // Master: realinha a despesa ligada (mês de emissão / valor lido)
+            if (souMaster && (d.dataEmissao || valorNovo != null) && n.clienteId) {
+                const campos = {}; if (d.dataEmissao) campos.data = d.dataEmissao; if (valorNovo != null) campos.valor = valorNovo; if (d.categoria) campos.categoria = d.categoria;
+                try {
+                    const fs = await getDocs(query(collection(db, "usuarios", n.clienteId, "fluxo_caixa"), where("notaId", "==", n.id)));
+                    for (const dd of fs.docs) await updateDoc(doc(db, "usuarios", n.clienteId, "fluxo_caixa", dd.id), campos);
+                } catch (e) {}
+                if (n.orgId) {
+                    const cf = {}; if (d.dataEmissao) cf.data = d.dataEmissao; if (valorNovo != null) cf.valor = valorNovo;
+                    try { const os = await getDocs(query(collection(db, "organizacoes", n.orgId, "fechamento_despesas"), where("notaId", "==", n.id))); for (const dd of os.docs) await updateDoc(doc(db, "organizacoes", n.orgId, "fechamento_despesas", dd.id), cf); } catch (e) {}
+                }
+            }
+            return true;
+        }
+
+        window.lerIA = async (id) => {
+            const n = notas.find(x => x.id === id); if (!n) return;
+            const st = document.getElementById('ia-status');
+            st.innerText = "🔍 Lendo a nota…";
+            try { const ok = await lerUma(n); st.innerText = ok ? "✓ Nota lida." : "Não consegui ler esta nota."; render(); }
+            catch (e) { st.innerText = "Erro: " + e.message; }
+        };
+
+        window.analisarLote = async () => {
+            if (lendoLote) return;
+            const fq = document.getElementById('filtro').value;
+            const fm = document.getElementById('filtro-mes').value;
+            const alvo = notas.filter(n => (!fq || (n.clienteNome || "—") === fq) && (!fm || (n.data || n.criadoEm || "").slice(0, 7) === fm) && n.foto && !n.categoria);
+            if (!alvo.length) { document.getElementById('ia-status').innerText = "Nenhuma nota pendente de leitura neste filtro."; return; }
+            if (!confirm("Ler " + alvo.length + " nota(s) com IA? Cada nota tem um custo de API.")) return;
+            lendoLote = true;
+            const btn = document.getElementById('btn-ia'); if (btn) btn.disabled = true;
+            const st = document.getElementById('ia-status');
+            let ok = 0, falhou = 0;
+            for (let i = 0; i < alvo.length; i++) {
+                st.innerText = "🔍 Analisando " + (i + 1) + " de " + alvo.length + "…";
+                try { (await lerUma(alvo[i])) ? ok++ : falhou++; } catch (e) { falhou++; }
+            }
+            lendoLote = false; if (btn) btn.disabled = false;
+            st.innerText = "✓ " + ok + " lida(s)" + (falhou ? " · " + falhou + " não reconhecida(s)" : "") + ".";
+            render();
         };
 
         // Master edita o valor de uma nota: atualiza a nota + a despesa no caixa do cliente + a do relatório semanal.
@@ -233,6 +298,10 @@
                 <select id="filtro-mes" onchange="render()" class="w-full p-2 border rounded-lg text-xs outline-none focus:ring-2 focus:ring-orange-400">
                     <option value="">Todos os meses</option>
                 </select>
+            </div>
+            <div class="flex items-center gap-2 mb-2">
+                <button id="btn-ia" onclick="analisarLote()" class="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg disabled:opacity-60">🔍 Analisar notas com IA</button>
+                <span id="ia-status" class="text-[11px] text-slate-500"></span>
             </div>
             <div id="resumo" class="hidden bg-white rounded-xl border border-slate-200 p-3 mb-2 text-xs"></div>
             <p id="contador" class="text-[11px] text-slate-500 mb-2">Carregando...</p>
