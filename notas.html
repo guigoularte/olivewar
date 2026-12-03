@@ -87,7 +87,7 @@
                 const r = await fetch("/api/ocr-nota", { method: "POST", headers: { "Authorization": "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ image: img }) });
                 const j = await r.json().catch(() => ({}));
                 if (img !== fotoPronta) return;
-                if (!j || !j.ok || !j.dados) { st.innerText = antes + " (preencha os dados abaixo)"; return; }
+                if (!j || !j.ok || !j.dados) { st.innerText = antes + " — " + ((j && j.aviso) ? j.aviso : "não consegui ler; preencha os dados abaixo"); return; }
                 const d = j.dados;
                 notaOCR = { dataEmissao: d.dataEmissao || "", categoria: d.categoria || "", essencial: (typeof d.essencial === "boolean" ? d.essencial : null), cnpj: d.cnpj || "", resumoItens: d.resumoItens || "" };
                 const fEl = document.getElementById('fornecedor'), vEl = document.getElementById('valor');

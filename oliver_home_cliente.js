@@ -1226,7 +1226,7 @@ export async function renderHomeCliente(opts) {
                     const r = await fetch("/api/ocr-nota", { method: "POST", headers: { "Authorization": "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ image: img }) });
                     const j = await r.json().catch(() => ({}));
                     if (img !== fotoPronta) return; // o cliente já trocou de arquivo
-                    if (!j || !j.ok || !j.dados) { status.innerHTML = antes + ' <span class="text-slate-400">(preencha os dados abaixo)</span>'; return; }
+                    if (!j || !j.ok || !j.dados) { status.innerHTML = antes + ' <span class="text-slate-400">— ' + (j && j.aviso ? String(j.aviso) : "não consegui ler; preencha os dados abaixo") + '</span>'; return; }
                     const d = j.dados;
                     notaOCR = { dataEmissao: d.dataEmissao || "", categoria: d.categoria || "", essencial: (typeof d.essencial === "boolean" ? d.essencial : null), cnpj: d.cnpj || "", resumoItens: d.resumoItens || "" };
                     const fEl = root.querySelector('[data-el="fornecedor"]');

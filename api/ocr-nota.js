@@ -54,11 +54,12 @@ module.exports = async (req, res) => {
   const mediaType = m[1], data = m[2];
 
   const model = process.env.OCR_MODEL || 'gemini-2.5-flash';
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(KEY);
+  // Envia a chave pelo cabeçalho x-goog-api-key (funciona tanto para chaves AIza... quanto para o novo formato AQ.)
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   try {
     const resp = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': KEY },
       body: JSON.stringify({
         contents: [{ parts: [{ inline_data: { mime_type: mediaType, data } }, { text: INSTR }] }],
         generationConfig: { temperature: 0, maxOutputTokens: 800, responseMimeType: 'application/json' }
@@ -67,7 +68,9 @@ module.exports = async (req, res) => {
     if (!resp.ok) {
       const txt = await resp.text();
       console.error('Gemini erro', resp.status, txt);
-      return res.status(200).json({ ok: false, aviso: 'falha na leitura (' + resp.status + ')' });
+      let detalhe = '';
+      try { detalhe = (JSON.parse(txt).error || {}).message || ''; } catch (e) { detalhe = String(txt || '').slice(0, 160); }
+      return res.status(200).json({ ok: false, aviso: 'falha na leitura (HTTP ' + resp.status + ')' + (detalhe ? ': ' + detalhe : '') });
     }
     const out = await resp.json();
     let texto = '';

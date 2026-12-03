@@ -167,12 +167,13 @@
 
         // ---- Leitura automática (IA) de notas já enviadas ----
         let lendoLote = false;
+        let ultimoAviso = "";
         async function lerUma(n) {
             if (!n || !n.foto) return false;
             const tk = await auth.currentUser.getIdToken();
             const r = await fetch("/api/ocr-nota", { method: "POST", headers: { "Authorization": "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ image: n.foto }) });
             const j = await r.json().catch(() => ({}));
-            if (!j || !j.ok || !j.dados) return false;
+            if (!j || !j.ok || !j.dados) { ultimoAviso = (j && j.aviso) ? j.aviso : ""; return false; }
             const d = j.dados;
             const upd = {};
             if (d.categoria) upd.categoria = d.categoria;
@@ -205,7 +206,7 @@
             const n = notas.find(x => x.id === id); if (!n) return;
             const st = document.getElementById('ia-status');
             st.innerText = "🔍 Lendo a nota…";
-            try { const ok = await lerUma(n); st.innerText = ok ? "✓ Nota lida." : "Não consegui ler esta nota."; render(); }
+            try { const ok = await lerUma(n); st.innerText = ok ? "✓ Nota lida." : ("Não consegui ler" + (ultimoAviso ? " — " + ultimoAviso : ".")); render(); }
             catch (e) { st.innerText = "Erro: " + e.message; }
         };
 
@@ -225,7 +226,7 @@
                 try { (await lerUma(alvo[i])) ? ok++ : falhou++; } catch (e) { falhou++; }
             }
             lendoLote = false; if (btn) btn.disabled = false;
-            st.innerText = "✓ " + ok + " lida(s)" + (falhou ? " · " + falhou + " não reconhecida(s)" : "") + ".";
+            st.innerText = "✓ " + ok + " lida(s)" + (falhou ? " · " + falhou + " falhou" + (ok === 0 && ultimoAviso ? " — " + ultimoAviso : "") : "") + ".";
             render();
         };
 
