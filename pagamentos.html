@@ -54,13 +54,17 @@
             return Object.entries(g).map(([chave, o]) => {
                 const abertas = o.faturas.filter(f => f.status !== "pago");
                 const vencidas = abertas.filter(f => f.vencimento && f.vencimento < hoje);
+                const aVencerArr = abertas.filter(f => !(f.vencimento && f.vencimento < hoje));
                 const pagas = o.faturas.filter(f => f.status === "pago");
+                const proxima = aVencerArr.map(f => f.vencimento).filter(Boolean).sort()[0] || "";
                 return {
                     chave, nome: o.nome, loja: o.loja, faturas: o.faturas,
-                    nAbertas: abertas.length, nVencidas: vencidas.length, nPagas: pagas.length,
+                    nAbertas: abertas.length, nVencidas: vencidas.length, nAVencer: aVencerArr.length, nPagas: pagas.length,
                     aberto: abertas.reduce((s, f) => s + Number(f.valor || 0), 0),
                     vencido: vencidas.reduce((s, f) => s + Number(f.valor || 0), 0),
-                    pago: pagas.reduce((s, f) => s + Number(f.valor || 0), 0)
+                    aVencer: aVencerArr.reduce((s, f) => s + Number(f.valor || 0), 0),
+                    pago: pagas.reduce((s, f) => s + Number(f.valor || 0), 0),
+                    proxima
                 };
             });
         }
@@ -77,19 +81,17 @@
             const hoje = ymd();
             let grupos = agrupar();
             // Totais gerais (antes do filtro de status)
-            const tAberto = grupos.reduce((s, g) => s + g.aberto, 0);
             const tVencido = grupos.reduce((s, g) => s + g.vencido, 0);
             const tPago = grupos.reduce((s, g) => s + g.pago, 0);
             document.getElementById("resumo").innerHTML = `
-                <div class="grid grid-cols-3 gap-2">
-                    <div class="bg-indigo-50 border border-indigo-100 rounded-xl p-2 text-center"><p class="text-[9px] font-bold text-indigo-400 uppercase">A receber</p><p class="text-sm font-black text-indigo-700">${brl(tAberto)}</p></div>
+                <div class="grid grid-cols-2 gap-2">
                     <div class="bg-rose-50 border border-rose-100 rounded-xl p-2 text-center"><p class="text-[9px] font-bold text-rose-400 uppercase">Vencido</p><p class="text-sm font-black text-rose-600">${brl(tVencido)}</p></div>
                     <div class="bg-emerald-50 border border-emerald-100 rounded-xl p-2 text-center"><p class="text-[9px] font-bold text-emerald-500 uppercase">Recebido</p><p class="text-sm font-black text-emerald-700">${brl(tPago)}</p></div>
                 </div>`;
 
             // Filtros
             if (filtro === "vencidos") grupos = grupos.filter(g => g.nVencidas > 0);
-            else if (filtro === "abertos") grupos = grupos.filter(g => g.nAbertas > 0);
+            else if (filtro === "abertos") grupos = grupos.filter(g => g.nAVencer > 0);
             else if (filtro === "pagos") grupos = grupos.filter(g => g.nPagas > 0 && g.nAbertas === 0);
             if (busca) grupos = grupos.filter(g => (g.nome || "").toLowerCase().includes(busca));
             grupos.sort((a, b) => b.vencido - a.vencido || b.aberto - a.aberto || (a.nome || "").localeCompare(b.nome || ""));
@@ -115,7 +117,7 @@
                         <div class="w-9 h-9 rounded-xl ${g.loja ? "bg-indigo-50 text-indigo-600" : "bg-slate-100 text-slate-500"} flex items-center justify-center shrink-0"><i class="fa-solid ${g.loja ? "fa-store" : "fa-user"}"></i></div>
                         <div class="flex-1 min-w-0">
                             <p class="text-sm font-bold text-slate-800 truncate">${esc(g.nome)}${g.loja ? ' <span class="text-[9px] bg-indigo-100 text-indigo-700 px-1 rounded">loja</span>' : ""}</p>
-                            <p class="text-[11px] text-slate-500">${g.nVencidas ? `<b class="text-rose-600">${g.nVencidas} vencida(s)</b> · ` : ""}${brl(g.aberto)} em aberto · ${brl(g.pago)} pago</p>
+                            <p class="text-[11px] text-slate-500">${g.nVencidas ? `<b class="text-rose-600">${g.nVencidas} vencida(s)</b> · ` : ""}${g.nAVencer ? `${g.nAVencer} a vencer${g.proxima ? ` (próx. ${brd(g.proxima)})` : ""}` : "nada a vencer"}${g.pago ? ` · ${brl(g.pago)} pago` : ""}</p>
                         </div>
                         <i class="fa-solid fa-chevron-${aberto ? "up" : "down"} text-slate-300 text-xs"></i>
                     </button>
@@ -138,7 +140,7 @@
             <div class="flex gap-1 bg-slate-100 p-1 rounded-lg text-[12px] font-semibold">
                 <button onclick="setFiltro('todos')" class="flex-1 py-1.5 rounded-md bg-white text-slate-800 shadow-sm" id="ft">Todos</button>
                 <button onclick="setFiltro('vencidos')" class="flex-1 py-1.5 rounded-md text-slate-500">Vencidos</button>
-                <button onclick="setFiltro('abertos')" class="flex-1 py-1.5 rounded-md text-slate-500">Em aberto</button>
+                <button onclick="setFiltro('abertos')" class="flex-1 py-1.5 rounded-md text-slate-500">A vencer</button>
                 <button onclick="setFiltro('pagos')" class="flex-1 py-1.5 rounded-md text-slate-500">Pagos</button>
             </div>
         </div>

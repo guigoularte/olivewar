@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Oliver - Meus Clientes</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="oliver_ui.js"></script>
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
@@ -95,9 +96,10 @@
                 <textarea id="ori-${u.id}" rows="3" class="w-full mt-1 p-2.5 border rounded-lg text-sm outline-none focus:ring-2 focus:ring-indigo-400" placeholder="Ex.: Esta semana, envie as notas das compras de insumos para calcularmos o CMV.">${esc(o.texto || "")}</textarea>
                 <p class="text-[10px] text-slate-400 mt-0.5">${aviso}</p>
                 <div class="flex items-center justify-between mt-2">
-                    ${info || '<span></span>'}
+                    <a href="cliente.html?uid=${u.id}" class="text-xs font-bold text-slate-600 hover:text-indigo-700"><i class="fa-solid fa-id-card mr-1"></i>Ver ficha</a>
                     <button onclick="salvar('${u.id}')" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-lg">Salvar</button>
                 </div>
+                ${info ? '<p class="text-right mt-1">' + info + '</p>' : ''}
                 <p id="st-${u.id}" class="text-[11px] text-emerald-600 text-right mt-1"></p>
             </div>`;
         }

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Oliver - Ficha do Cliente</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>body{font-family:'Inter',system-ui,sans-serif}</style>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+        import { getFirestore, collection, getDocs, getDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+        const firebaseConfig = { apiKey: "AIzaSyAa24q8CNHHtVZxX7_ooVtCmvxGu2IGykY", authDomain: "olivewar-1e5e2.firebaseapp.com", projectId: "olivewar-1e5e2", storageBucket: "olivewar-1e5e2.firebasestorage.app", messagingSenderId: "437889793363", appId: "1:437889793363:web:508e445177eb06f6e435a6", measurementId: "G-GGB4C2X6TL" };
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const brl = (n) => Number(n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+        const esc = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const brd = (s) => (s || "").slice(0, 10).split("-").reverse().join("/");
+        const ymd = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+        const num = (v) => { const n = parseFloat(String(v).replace(",", ".")); return isNaN(n) ? 0 : n; };
+        const params = new URLSearchParams(location.search);
+        const alvoUid = params.get("uid");
+
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) { location.href = "login.html"; return; }
+            const meu = (await getDoc(doc(db, "usuarios", user.uid))).data() || {};
+            const ehEquipe = meu.role === "master" || meu.role === "empresa_admin" || (meu.funcionalidades && meu.funcionalidades.relatorios === true);
+            if (!ehEquipe) { alert("Área exclusiva da consultoria."); location.href = "app.html"; return; }
+            const empresaId = meu.empresaId || null;
+            if (!alvoUid) { document.getElementById("conteudo").innerHTML = '<p class="text-center text-slate-400 text-sm py-10">Abra pela lista de clientes.</p>'; return; }
+            montar(empresaId, alvoUid);
+        });
+
+        async function carregar(colRef) { try { const s = await getDocs(colRef); return s.docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) { return null; } }
+
+        async function montar(empresaId, uid) {
+            const u = (await getDoc(doc(db, "usuarios", uid)).catch(() => null));
+            const d = (u && u.exists()) ? u.data() : {};
+            const orgId = d.orgId || "";
+            // Carrega tudo em paralelo (cada um tolera falta de permissão)
+            const [cobrAll, notasAll, caixa, itens, rels] = await Promise.all([
+                empresaId ? carregar(collection(db, "empresas", empresaId, "cobrancas")) : null,
+                empresaId ? carregar(collection(db, "empresas", empresaId, "notas_fiscais")) : null,
+                carregar(collection(db, "usuarios", uid, "fluxo_caixa")),
+                carregar(collection(db, "usuarios", uid, "itens_resolver")),
+                carregar(collection(db, "usuarios", uid, "relatorios"))
+            ]);
+            const hoje = ymd();
+            document.getElementById("conteudo").innerHTML =
+                cabecalho(d, uid) +
+                secaoPagamentos((cobrAll || []).filter(c => c.clienteId === uid || (orgId && c.orgId === orgId)), hoje) +
+                secaoCaixa(caixa, hoje) +
+                secaoNotas((notasAll || []).filter(n => n.enviadoPorUid === uid || n.clienteId === uid), hoje) +
+                secaoCorrecoes(itens) +
+                secaoRelatorios(rels);
+        }
+
+        function card(titulo, icone, cor, corpo, extra) {
+            return `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 mb-3">
+                <div class="flex items-center justify-between mb-2"><h2 class="text-sm font-extrabold text-slate-800 flex items-center gap-2"><i class="fa-solid ${icone} ${cor}"></i>${titulo}</h2>${extra || ""}</div>${corpo}</div>`;
+        }
+
+        function cabecalho(d, uid) {
+            const nome = d.nome || d.email || "Cliente";
+            const tipo = d.orgId ? "Membro de loja" : (d.role === "empresa_admin" ? "Empresa" : "Cliente");
+            return `<div class="bg-gradient-to-br from-slate-800 to-slate-900 text-white rounded-2xl p-4 mb-3">
+                <div class="flex items-center gap-3">
+                    <div class="w-12 h-12 rounded-xl bg-orange-500 flex items-center justify-center font-black text-xl">${esc((nome[0] || "C").toUpperCase())}</div>
+                    <div class="min-w-0"><p class="text-lg font-extrabold truncate">${esc(nome)}</p><p class="text-[11px] text-slate-300">${esc(tipo)}${d.segmento ? " · " + esc(d.segmento) : ""}</p></div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 mt-3 text-[12px]">
+                    ${d.telefone ? `<div class="bg-white/10 rounded-lg px-2.5 py-1.5"><i class="fa-solid fa-phone text-slate-300 mr-1"></i>${esc(d.telefone)}</div>` : ""}
+                    ${d.email ? `<div class="bg-white/10 rounded-lg px-2.5 py-1.5 truncate"><i class="fa-solid fa-envelope text-slate-300 mr-1"></i>${esc(d.email)}</div>` : ""}
+                    ${d.cidade ? `<div class="bg-white/10 rounded-lg px-2.5 py-1.5"><i class="fa-solid fa-location-dot text-slate-300 mr-1"></i>${esc(d.cidade)}${d.estado ? "/" + esc(d.estado) : ""}</div>` : ""}
+                    ${d.codigoAcesso ? `<div class="bg-white/10 rounded-lg px-2.5 py-1.5 font-mono"><i class="fa-solid fa-key text-slate-300 mr-1"></i>${esc(d.codigoAcesso)}</div>` : ""}
+                </div>
+                <div class="flex gap-2 mt-3">
+                    ${d.telefone ? `<a href="https://wa.me/55${String(d.telefone).replace(/\\D/g, "")}" target="_blank" rel="noopener" class="flex-1 text-center bg-emerald-600 text-white text-[12px] font-bold py-2 rounded-xl"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>` : ""}
+                    <a href="indicadores.html?uid=${encodeURIComponent(uid)}" class="flex-1 text-center bg-white/15 text-white text-[12px] font-bold py-2 rounded-xl">Indicadores</a>
+                </div>
+            </div>`;
+        }
+
+        function secaoPagamentos(cobr, hoje) {
+            if (!cobr || !cobr.length) return card("Pagamentos", "fa-file-invoice-dollar", "text-rose-500", `<p class="text-xs text-slate-400">Nenhuma cobrança lançada.</p>`);
+            const abertas = cobr.filter(c => c.status !== "pago");
+            const vencidas = abertas.filter(c => c.vencimento && c.vencimento < hoje);
+            const aVencer = abertas.filter(c => !(c.vencimento && c.vencimento < hoje));
+            const pago = cobr.filter(c => c.status === "pago").reduce((s, c) => s + num(c.valor), 0);
+            const proxima = aVencer.map(c => c.vencimento).filter(Boolean).sort()[0] || "";
+            const extrato = cobr.slice().sort((a, b) => (b.vencimento || "").localeCompare(a.vencimento || "")).slice(0, 6).map(c => {
+                const p = c.status === "pago", atras = !p && c.vencimento && c.vencimento < hoje;
+                const t = p ? `<span class="text-emerald-600 font-bold">pago${c.dataPagamento ? " " + brd(c.dataPagamento) : ""}</span>` : atras ? `<span class="text-rose-600 font-bold">vencida</span>` : `<span class="text-slate-500">a vencer</span>`;
+                return `<div class="flex justify-between py-1.5 border-b border-slate-100 last:border-0 text-[12px]"><span class="text-slate-600">${c.competencia ? esc(c.competencia) + " · " : ""}venc. ${brd(c.vencimento)} · ${t}</span><strong class="text-slate-800">${brl(c.valor)}</strong></div>`;
+            }).join("");
+            const resumo = `<div class="flex gap-2 mb-2">
+                ${vencidas.length ? `<span class="text-[11px] bg-rose-50 text-rose-700 border border-rose-200 px-2 py-1 rounded-lg font-bold">${vencidas.length} vencida(s)</span>` : ""}
+                ${aVencer.length ? `<span class="text-[11px] bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded-lg font-bold">${aVencer.length} a vencer${proxima ? " · próx. " + brd(proxima) : ""}</span>` : ""}
+                <span class="text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-1 rounded-lg font-bold">pago ${brl(pago)}</span>
+            </div>`;
+            return card("Pagamentos", "fa-file-invoice-dollar", "text-rose-500", resumo + extrato, `<a href="pagamentos.html" class="text-[11px] font-bold text-indigo-600">Régua →</a>`);
+        }
+
+        function secaoCaixa(caixa, hoje) {
+            if (caixa === null) return card("Fluxo de Caixa", "fa-chart-line", "text-emerald-500", `<p class="text-xs text-slate-400">Sem acesso ao caixa deste cliente (apenas master).</p>`);
+            if (!caixa.length) return card("Fluxo de Caixa", "fa-chart-line", "text-emerald-500", `<p class="text-xs text-slate-400">Nenhum lançamento ainda.</p>`);
+            let entradas = 0, saidas = 0, aPagar = 0;
+            caixa.forEach(m => { const v = num(m.valor); if (m.status === "a_pagar") aPagar += v; else if (m.status === "pre_lancamento") { } else if (m.tipo === "entrada") entradas += v; else saidas += v; });
+            const saldo = entradas - saidas;
+            const ult = caixa.filter(m => m.status !== "a_pagar" && m.status !== "pre_lancamento").sort((a, b) => (b.data || "").localeCompare(a.data || "")).slice(0, 5).map(m => {
+                const e = m.tipo === "entrada";
+                return `<div class="flex justify-between py-1.5 border-b border-slate-100 last:border-0 text-[12px]"><span class="text-slate-600 truncate pr-2">${esc(m.descricao || "")} <span class="text-slate-400">${m.data ? brd(m.data) : ""}</span></span><strong class="${e ? "text-emerald-600" : "text-rose-600"} shrink-0">${e ? "+" : "-"} ${brl(m.valor)}</strong></div>`;
+            }).join("");
+            const resumo = `<div class="flex justify-between text-[12px] mb-2"><span class="text-slate-500">Saldo em caixa</span><b class="${saldo >= 0 ? "text-emerald-700" : "text-rose-600"}">${brl(saldo)}</b></div>${aPagar > 0 ? `<div class="flex justify-between text-[12px] mb-2"><span class="text-slate-500">Contas a pagar</span><b class="text-rose-600">${brl(aPagar)}</b></div>` : ""}`;
+            return card("Fluxo de Caixa", "fa-chart-line", "text-emerald-500", resumo + ult, `<a href="fluxo_caixa.html?uid=${encodeURIComponent(alvoUid)}" class="text-[11px] font-bold text-indigo-600">Abrir →</a>`);
+        }
+
+        function secaoNotas(notas, hoje) {
+            if (!notas || !notas.length) return card("Notas enviadas", "fa-receipt", "text-orange-500", `<p class="text-xs text-slate-400">Nenhuma nota enviada.</p>`);
+            const mes = hoje.slice(0, 7);
+            const doMes = notas.filter(n => (n.data || n.criadoEm || "").slice(0, 7) === mes);
+            const totalMes = doMes.reduce((s, n) => s + num(n.valor), 0);
+            const ult = notas.slice().sort((a, b) => (b.criadoEm || "").localeCompare(a.criadoEm || "")).slice(0, 4).map(n => `<div class="flex justify-between py-1.5 border-b border-slate-100 last:border-0 text-[12px]"><span class="text-slate-600 truncate pr-2">${esc(n.fornecedor || "Nota")} <span class="text-slate-400">${n.data ? brd(n.data) : ""}</span></span><strong class="text-slate-800 shrink-0">${n.valor ? brl(n.valor) : "—"}</strong></div>`).join("");
+            const resumo = `<div class="flex justify-between text-[12px] mb-2"><span class="text-slate-500">Neste mês</span><b class="text-slate-800">${doMes.length} nota(s) · ${brl(totalMes)}</b></div>`;
+            return card("Notas enviadas", "fa-receipt", "text-orange-500", resumo + ult, `<a href="notas_recebidas.html" class="text-[11px] font-bold text-indigo-600">Todas →</a>`);
+        }
+
+        function secaoCorrecoes(itens) {
+            if (itens === null) return "";
+            if (!itens.length) return card("Correções", "fa-list-check", "text-blue-500", `<p class="text-xs text-slate-400">Nenhuma correção enviada.</p>`);
+            const abertas = itens.filter(i => i.status !== "concluido").length;
+            const feitas = itens.filter(i => i.status === "concluido").length;
+            return card("Correções", "fa-list-check", "text-blue-500",
+                `<div class="flex gap-2"><span class="text-[11px] bg-rose-50 text-rose-700 border border-rose-200 px-2 py-1 rounded-lg font-bold">${abertas} aberta(s)</span><span class="text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-1 rounded-lg font-bold">${feitas} feita(s)</span></div>`);
+        }
+
+        function secaoRelatorios(rels) {
+            if (rels === null) return "";
+            if (!rels.length) return card("Relatórios recebidos", "fa-file-lines", "text-indigo-500", `<p class="text-xs text-slate-400">Nenhum relatório recebido.</p>`);
+            const ult = rels.slice().sort((a, b) => (b.data || b.criadoEm || "").localeCompare(a.data || a.criadoEm || "")).slice(0, 4).map(r => `<div class="flex justify-between py-1.5 border-b border-slate-100 last:border-0 text-[12px]"><span class="text-slate-600 truncate pr-2">${esc(r.tipo || r.titulo || "Relatório")}</span><span class="text-slate-400 shrink-0">${brd(r.data || (r.criadoEm || "").slice(0, 10))}</span></div>`).join("");
+            return card("Relatórios recebidos", "fa-file-lines", "text-indigo-500", ult, `<a href="relatorios_view.html" class="text-[11px] font-bold text-indigo-600">Ver →</a>`);
+        }
+    </script>
+</head>
+<body class="bg-slate-100 flex items-center justify-center min-h-screen">
+    <div class="w-full max-w-none sm:max-w-sm bg-slate-100 min-h-[100dvh] sm:min-h-[700px] sm:rounded-[40px] sm:shadow-2xl sm:border-4 border-blue-950 flex flex-col overflow-hidden">
+        <header class="bg-orange-600 text-white px-4 py-3 shrink-0 shadow-md flex items-center gap-3">
+            <a href="meus_clientes.html" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/15"><i class="fa-solid fa-arrow-left"></i></a>
+            <div class="flex-1"><h1 class="font-bold text-base leading-none">Ficha do Cliente</h1><p class="text-[11px] text-orange-100 mt-0.5">Visão geral 360º</p></div>
+        </header>
+        <main id="conteudo" class="flex-1 overflow-y-auto p-3.5" style="-webkit-overflow-scrolling:touch">
+            <p class="text-center text-slate-400 text-sm py-10">Carregando…</p>
+        </main>
+    </div>
+    <script src="oliver_ui.js"></script>
+</body>
+</html>
