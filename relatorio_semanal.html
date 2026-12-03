@@ -271,29 +271,109 @@
             }
         };
 
+        // Gera observações/orientações automáticas a partir dos números do período.
+        function gerarOrientacoes(a, ant, varPct, porDia) {
+            const o = [];
+            const fat = a.faturamento, desp = a.despesas, saldo = a.saldo;
+            if (fat === 0 && desp === 0) { o.push("Nenhum movimento foi registrado neste período. Confirme se os fechamentos de caixa estão sendo lançados."); return o; }
+            const margem = fat > 0 ? saldo / fat : 0;
+            const despPct = fat > 0 ? desp / fat : 0;
+            // Saldo
+            if (saldo < 0) o.push("Atenção: o período fechou NEGATIVO — as despesas superaram o faturamento em " + brl(Math.abs(saldo)) + ". Priorize reduzir gastos ou aumentar as vendas.");
+            else o.push("O período fechou positivo, com saldo de " + brl(saldo) + ".");
+            // Margem
+            if (fat > 0) {
+                const mp = Math.round(margem * 100);
+                if (margem < 0.10) o.push("Margem apertada (" + mp + "%). Vale revisar os custos dos insumos e os preços de venda para sobrar mais no fim do mês.");
+                else if (margem >= 0.25) o.push("Margem saudável (" + mp + "%): bom equilíbrio entre o que entra e o que sai.");
+                else o.push("Margem de " + mp + "%: dentro do esperado, mas dá para melhorar cortando despesas evitáveis.");
+            }
+            // Peso das despesas
+            if (fat > 0 && despPct >= 0.70) o.push("As despesas consumiram " + Math.round(despPct * 100) + "% do faturamento — acompanhe de perto os maiores gastos (use as Notas Recebidas para ver por categoria).");
+            // Variação vs período anterior
+            if (varPct !== null) {
+                if (varPct <= -10) o.push("O faturamento caiu " + Math.abs(Math.round(varPct)) + "% em relação ao " + (ant && modo === "mes" ? "mês" : "período") + " anterior. Vale entender o motivo (movimento, sazonalidade, preços ou concorrência).");
+                else if (varPct >= 10) o.push("O faturamento cresceu " + Math.round(varPct) + "% em relação ao período anterior. Continue com o que está dando certo.");
+            }
+            // Melhor e pior dia
+            const maxV = Math.max.apply(null, porDia);
+            if (maxV > 0) {
+                const idxMax = porDia.indexOf(maxV);
+                o.push("Dia mais forte: " + DIAS_FULL[idxMax] + " (" + brl(porDia[idxMax]) + ").");
+                const positivos = porDia.map((v, i) => ({ v, i })).filter(x => x.v > 0);
+                if (positivos.length >= 2) {
+                    const menor = positivos.reduce((m, x) => x.v < m.v ? x : m);
+                    o.push("Dia mais fraco: " + DIAS_FULL[menor.i] + " (" + brl(menor.v) + ") — pode ser uma oportunidade para uma promoção ou ação específica nesse dia.");
+                }
+            }
+            // Ticket médio vs anterior
+            if (ant && ant.ticket > 0 && a.ticket > 0) {
+                const dt = (a.ticket - ant.ticket) / ant.ticket;
+                if (dt <= -0.10) o.push("O ticket médio caiu em relação ao período anterior — os clientes estão gastando menos por pedido. Avalie combos ou sugestões de venda.");
+                else if (dt >= 0.10) o.push("O ticket médio subiu em relação ao período anterior — os clientes estão gastando mais por pedido. Ótimo sinal.");
+            }
+            return o;
+        }
+
         window.baixarPDF = () => {
             if (!dadosPDF) return;
-            const { iniStr, fimStr, atual, anterior, varPct, porDia } = dadosPDF;
+            const a = dadosPDF.atual, anterior = dadosPDF.anterior, varPct = dadosPDF.varPct, porDia = dadosPDF.porDia;
+            const iniStr = dadosPDF.iniStr, fimStr = dadosPDF.fimStr;
             const { jsPDF } = window.jspdf;
             const pdf = new jsPDF();
+            const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
             let y = oliverPdfHeader(pdf, "Relatório de Vendas", nomeAlvo || "");
-            pdf.setFontSize(11); pdf.setTextColor(0, 0, 0);
+            const refTxt = modo === "mes" ? "mês anterior" : "semana anterior";
             const periodoTxt = modo === "mes"
                 ? capitaliza(refData.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))
                 : "Semana de " + dMes(iniStr) + " a " + dMes(fimStr);
-            pdf.text(periodoTxt, 14, y); y += 8;
-            const linha = (r, v) => { pdf.setFont("helvetica", "normal"); pdf.setTextColor(90, 90, 90); pdf.text(r, 14, y); pdf.setTextColor(0, 0, 0); pdf.setFont("helvetica", "bold"); pdf.text(String(v), 120, y); y += 7; };
-            linha("Faturamento total", brl(atual.faturamento));
-            if (varPct !== null) linha("Variação vs semana anterior", (varPct >= 0 ? "+" : "") + varPct.toFixed(0) + "% (" + brl(anterior.faturamento) + ")");
-            linha("Pedidos", atual.pedidos);
-            linha("Ticket médio", brl(atual.ticket));
-            linha("Despesas", brl(atual.despesas));
-            linha("Saldo (faturamento - despesas)", brl(atual.saldo));
-            linha("Dias com fechamento", atual.dias);
-            y += 2; pdf.setFont("helvetica", "bold"); pdf.text("Faturamento por dia", 14, y); y += 7;
-            DIAS.forEach((d, i) => linha("  " + d, brl(porDia[i])));
-            y += 2; pdf.setFont("helvetica", "bold"); pdf.text("Por forma de pagamento", 14, y); y += 7;
-            Object.entries(atual.formas).forEach(([k, v]) => linha("  " + k, brl(v)));
+            const margem = a.faturamento > 0 ? a.saldo / a.faturamento : 0;
+            const quebra = (min) => { if (y > H - (min || 22)) { pdf.addPage(); y = 18; } };
+            const secTitulo = (t) => { quebra(28); y += 3; pdf.setFont("helvetica", "bold"); pdf.setFontSize(11); pdf.setTextColor(30, 30, 30); pdf.text(t, 14, y); y += 2; pdf.setDrawColor(220, 220, 220); pdf.setLineWidth(0.3); pdf.line(14, y, W - 14, y); y += 6; };
+            const linha = (r, v, cor) => { quebra(); pdf.setFont("helvetica", "normal"); pdf.setFontSize(10.5); pdf.setTextColor(90, 90, 90); pdf.text(String(r), 16, y); if (cor) pdf.setTextColor(cor[0], cor[1], cor[2]); else pdf.setTextColor(0, 0, 0); pdf.setFont("helvetica", "bold"); pdf.text(String(v), W - 16, y, { align: "right" }); y += 7; };
+            const sub = (r, v) => { quebra(); pdf.setFont("helvetica", "normal"); pdf.setFontSize(9.5); pdf.setTextColor(130, 130, 130); pdf.text("   " + r, 16, y); pdf.text(String(v), W - 16, y, { align: "right" }); y += 6; };
+
+            pdf.setFont("helvetica", "bold"); pdf.setFontSize(13); pdf.setTextColor(0, 0, 0);
+            pdf.text(periodoTxt, 14, y); y += 6;
+            pdf.setFont("helvetica", "normal"); pdf.setFontSize(8.5); pdf.setTextColor(120, 120, 120);
+            pdf.text((nomeAlvo ? "Loja: " + nomeAlvo + "   ·   " : "") + "Gerado em " + new Date().toLocaleDateString("pt-BR"), 14, y); y += 9;
+            pdf.setTextColor(0, 0, 0);
+
+            // ---- Resumo ----
+            secTitulo("Resumo do período");
+            linha("Faturamento total", brl(a.faturamento) + (varPct !== null ? "   (" + (varPct >= 0 ? "+" : "") + varPct.toFixed(0) + "% vs " + refTxt + ")" : ""));
+            linha("Pedidos", a.pedidos + (a.dias ? "   (" + Math.round(a.pedidos / a.dias) + "/dia)" : ""));
+            linha("Ticket médio", brl(a.ticket));
+            linha("Despesas", brl(a.despesas));
+            if ((a.despNotas || 0) > 0 || (a.despOutras || 0) > 0) { sub("Notas fiscais", brl(a.despNotas || 0)); sub("Retiradas/vales do caixa", brl(a.despOutras || 0)); }
+            if (a.faturamento > 0) linha("Margem (saldo ÷ faturamento)", Math.round(margem * 100) + "%");
+            linha("Saldo do período", brl(a.saldo), a.saldo >= 0 ? [22, 128, 61] : [200, 30, 30]);
+            linha("Dias com fechamento", a.dias + (a.dias ? "   (média " + brl(a.faturamento / a.dias) + "/dia)" : ""));
+
+            // ---- Observações do Oliver ----
+            const obs = gerarOrientacoes(a, anterior, varPct, porDia);
+            if (obs.length) {
+                secTitulo("Observações do Oliver");
+                pdf.setFont("helvetica", "normal"); pdf.setFontSize(10); pdf.setTextColor(50, 50, 50);
+                obs.forEach((t) => {
+                    const linhas = pdf.splitTextToSize(t, W - 34);
+                    quebra(10 + linhas.length * 5);
+                    pdf.setFont("helvetica", "bold"); pdf.text("•", 16, y);
+                    pdf.setFont("helvetica", "normal"); pdf.text(linhas, 21, y);
+                    y += linhas.length * 5 + 2;
+                });
+                y += 2;
+            }
+
+            // ---- Faturamento por dia ----
+            secTitulo("Faturamento por dia da semana");
+            DIAS.forEach((d, i) => linha(DIAS_FULL[i], brl(porDia[i])));
+
+            // ---- Formas de pagamento ----
+            secTitulo("Por forma de pagamento");
+            const totFormas = Object.values(a.formas).reduce((s, v) => s + (Number(v) || 0), 0);
+            Object.entries(a.formas).forEach(([k, v]) => linha(k, brl(v) + (totFormas > 0 ? "   (" + Math.round((v / totFormas) * 100) + "%)" : "")));
+
             oliverPdfFooter(pdf);
             pdf.save(modo === "mes" ? "relatorio-vendas-mensal.pdf" : "relatorio-vendas-semanal.pdf");
         };
