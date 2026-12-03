@@ -82,7 +82,7 @@ const MENU = [
     { href: "vendas.html", label: "Vendas", icon: "fa-arrow-trend-up", key: "vendas", padrao: true, sec: "Financeiro & Caixa" },
     { href: "relatorios.html", label: "Escrever Relatórios", icon: "fa-pen-to-square", key: "relatorios", padrao: false, sec: "Relatórios" },
     { href: "relatorios_view.html", label: "Relatórios & DRE", icon: "fa-file-invoice", key: "relatoriosHistorico", padrao: true, sec: "Relatórios" },
-    { href: "relatorio_semanal.html", label: "Relatório Semanal", icon: "fa-calendar-week", key: "fechamentoCaixa", padrao: false, sec: "Relatórios" },
+    { href: "relatorio_semanal.html", label: "Relatório de Vendas", icon: "fa-calendar-week", vendasRel: true, sec: "Relatórios" },
     { href: "notas_recebidas.html", label: "Notas Recebidas", icon: "fa-inbox", key: "relatorios", padrao: false, sec: "Relatórios" },
     { href: "admin.html", label: "Painel Master", icon: "fa-shield-halved", master: true, sec: "Sistema" },
     { href: "empresas.html", label: "Empresas", icon: "fa-building", master: true, sec: "Sistema" },
@@ -95,6 +95,7 @@ function podeVerMenu(l, p) {
     if (l.master) return !!p.master;
     if (l.orgLink) return !!(p.master || (p.func && p.func.relatorios) || p.org);
     if (l.consultoria) return !!(p.master || (p.func && p.func.relatorios));
+    if (l.vendasRel) return !!(p.master || (p.func && (p.func.relatorios || p.func.fechamentoCaixa)));
     if (l.clienteOnly) return !(p.master || (p.func && p.func.relatorios));
     if (l.key) return p.master || ((l.key in (p.func || {})) ? p.func[l.key] : l.padrao);
     return true;
@@ -148,6 +149,7 @@ export async function renderHomeCliente(opts) {
     const temMargem = !!(func && func.calculoMargem);
     let fotoPronta = "";      // dataURL da foto comprimida ou do PDF
     let arquivoTipo = "image"; // "image" | "pdf"
+    let notaOCR = { dataEmissao: "", categoria: "", essencial: null, cnpj: "", resumoItens: "" }; // leitura automática
 
     // Modo Campo (consultor no celular): mostra cockpit comercial/operacional em vez da captura de notas.
     const ehConsultor = !!opts.souConsultoria && !!empresaId && !isDesktop;
@@ -1211,6 +1213,30 @@ export async function renderHomeCliente(opts) {
             const status = root.querySelector('[data-el="status"]');
             const preview = root.querySelector('[data-el="preview"]');
             const campos = root.querySelector('[data-el="campos"]');
+            const lerNotaAuto = async (root, status) => {
+                const img = fotoPronta;
+                if (!img) return;
+                const antes = status.innerText;
+                status.innerHTML = '<span class="text-orange-600">🔍 Oliver está lendo a nota…</span>';
+                try {
+                    const authMod = await import("https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js");
+                    const usr = authMod.getAuth().currentUser;
+                    if (!usr) { status.innerText = antes; return; }
+                    const tk = await usr.getIdToken();
+                    const r = await fetch("/api/ocr-nota", { method: "POST", headers: { "Authorization": "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ image: img }) });
+                    const j = await r.json().catch(() => ({}));
+                    if (img !== fotoPronta) return; // o cliente já trocou de arquivo
+                    if (!j || !j.ok || !j.dados) { status.innerHTML = antes + ' <span class="text-slate-400">(preencha os dados abaixo)</span>'; return; }
+                    const d = j.dados;
+                    notaOCR = { dataEmissao: d.dataEmissao || "", categoria: d.categoria || "", essencial: (typeof d.essencial === "boolean" ? d.essencial : null), cnpj: d.cnpj || "", resumoItens: d.resumoItens || "" };
+                    const fEl = root.querySelector('[data-el="fornecedor"]');
+                    const vEl = root.querySelector('[data-el="valor"]');
+                    if (fEl && !fEl.value.trim() && d.fornecedor) fEl.value = d.fornecedor;
+                    if (vEl && !num(vEl.value) && d.valorTotal > 0) vEl.value = String(d.valorTotal).replace(".", ",");
+                    const extra = (d.dataEmissao ? "emitida " + brDate(d.dataEmissao) : "") + (d.categoria ? " · " + d.categoria : "");
+                    status.innerHTML = '<span class="text-emerald-600">✓ Oliver leu a nota</span> <span class="text-slate-400">— confira' + (extra ? " (" + extra + ")" : "") + "</span>";
+                } catch (e) { status.innerText = antes; }
+            };
             const processar = async (arq) => {
                 if (!arq) return;
                 const ehPdf = /pdf/i.test(arq.type) || /\.pdf$/i.test(arq.name || "");
@@ -1228,6 +1254,9 @@ export async function renderHomeCliente(opts) {
                     }
                     campos.classList.remove("hidden");
                     status.innerText = ehPdf ? ("PDF pronto ✓ — " + (arq.name || "arquivo")) : "Foto pronta ✓";
+                    notaOCR = { dataEmissao: "", categoria: "", essencial: null, cnpj: "", resumoItens: "" };
+                    // Leitura automática com IA (best-effort: se falhar, o cliente preenche na mão)
+                    lerNotaAuto(root, status);
                 } catch (e) { status.innerText = "Não foi possível processar o arquivo."; }
             };
             foto.addEventListener("change", (e) => processar(e.target.files[0]));
@@ -1246,25 +1275,32 @@ export async function renderHomeCliente(opts) {
                 btn.disabled = true; btn.innerText = "Enviando...";
                 try {
                     const meuNome = localStorage.getItem("oliverNome") || "";
+                    const envio = ymdLocal();
+                    // Despesa cai no mês de EMISSÃO quando o Oliver conseguiu ler; senão, na data de envio.
+                    const emissao = (notaOCR.dataEmissao && /^\d{4}-\d{2}-\d{2}$/.test(notaOCR.dataEmissao)) ? notaOCR.dataEmissao : "";
+                    const dataDespesa = emissao || envio;
                     const notaRef = await addDoc(collection(db, "empresas", empresaId, "notas_fiscais"), {
                         foto: fotoPronta, arquivoTipo, fornecedor, valor, obs: "",
                         clienteNome: meuNome, clienteId: uid, orgId: opts.orgId || "",
                         enviadoPorUid: uid, enviadoPorNome: meuNome,
-                        data: ymdLocal(), criadoEm: new Date().toISOString()
+                        data: dataDespesa, dataEmissao: emissao, enviadaEm: envio,
+                        categoria: notaOCR.categoria || "", essencial: notaOCR.essencial,
+                        cnpj: notaOCR.cnpj || "", resumoItens: notaOCR.resumoItens || "",
+                        criadoEm: new Date().toISOString()
                     });
                     // Nota com valor vira DESPESA automática no fluxo de caixa (ligada à nota por notaId)
                     await addDoc(collection(db, "usuarios", uid, "fluxo_caixa"), {
                         tipo: "saida", status: "pago", origem: "nota", notaId: notaRef.id,
-                        descricao: fornecedor, valor, categoria: "Fornecedor", forma: "",
-                        data: ymdLocal(), temFoto: true, criadoEm: new Date().toISOString()
+                        descricao: fornecedor, valor, categoria: notaOCR.categoria || "Fornecedor", forma: "",
+                        data: dataDespesa, temFoto: true, criadoEm: new Date().toISOString()
                     });
-                    // Cliente de organização: grava também como despesa do fechamento (entra no relatório semanal)
+                    // Cliente de organização: grava também como despesa do fechamento (entra no relatório de vendas)
                     if (opts.orgId) {
                         try {
                             const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-                            const hojeD = new Date();
+                            const dDesp = new Date(dataDespesa + "T00:00:00");
                             await addDoc(collection(db, "organizacoes", opts.orgId, "fechamento_despesas"), {
-                                data: ymdLocal(), diaSemana: DIAS[hojeD.getDay()], origem: "nota", notaId: notaRef.id,
+                                data: dataDespesa, diaSemana: DIAS[isNaN(dDesp) ? new Date().getDay() : dDesp.getDay()], origem: "nota", notaId: notaRef.id,
                                 descricao: "Nota: " + fornecedor, valor, quemRetirou: meuNome,
                                 criadoEm: new Date().toISOString()
                             });
@@ -1280,8 +1316,9 @@ export async function renderHomeCliente(opts) {
                         }
                     } catch (e) {}
                     fotoPronta = ""; arquivoTipo = "image";
+                    notaOCR = { dataEmissao: "", categoria: "", essencial: null, cnpj: "", resumoItens: "" };
                     await montar();
-                    showToast("Nota enviada!", "Lançada como despesa no caixa" + (opts.orgId ? " e no relatório semanal." : "."));
+                    showToast("Nota enviada!", "Lançada como despesa" + (emissao ? " em " + brDate(emissao) : "") + (opts.orgId ? " e no relatório de vendas." : "."));
                 } catch (e) { status.innerText = "Erro ao enviar: " + e.message; btn.disabled = false; btn.innerText = "Enviar nota fiscal"; }
             });
         }

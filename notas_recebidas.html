@@ -17,6 +17,8 @@
         const db = getFirestore(app);
 
         let empresaId = null, podeExcluir = false, souMaster = false, notas = [];
+        let idAtual = null, idEss = null;
+        const CATEGORIAS = ["Insumos / Mercadoria", "Embalagens / Descartáveis", "Limpeza / Higiene", "Equipamentos / Utensílios", "Manutenção / Reparos", "Serviços (contador, etc.)", "Despesas fixas (aluguel, energia...)", "Marketing", "Impostos / Taxas", "Outros"];
         const brl = (v) => (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
         const esc = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
         const dataBR = (s) => { if (!s) return ""; const d = new Date(s + "T00:00:00"); return isNaN(d) ? s : d.toLocaleDateString("pt-BR"); };
@@ -63,8 +65,18 @@
             if (lista.length) {
                 const total = lista.reduce((s, n) => s + (Number(n.valor) || 0), 0);
                 const semValor = lista.filter(n => !(Number(n.valor) > 0)).length;
-                const porForn = {};
-                lista.forEach(n => { const k = (n.fornecedor || "Sem descrição").trim(); porForn[k] = porForn[k] || { v: 0, q: 0 }; porForn[k].v += Number(n.valor) || 0; porForn[k].q++; });
+                // Essenciais × não essenciais
+                let essV = 0, essQ = 0, naoV = 0, naoQ = 0, aClassificar = 0;
+                const porCat = {}, porForn = {};
+                lista.forEach(n => {
+                    const v = Number(n.valor) || 0;
+                    if (n.essencial === true) { essV += v; essQ++; }
+                    else if (n.essencial === false) { naoV += v; naoQ++; }
+                    else aClassificar++;
+                    const kc = n.categoria || "Sem categoria"; porCat[kc] = porCat[kc] || { v: 0, q: 0 }; porCat[kc].v += v; porCat[kc].q++;
+                    const kf = (n.fornecedor || "Sem descrição").trim(); porForn[kf] = porForn[kf] || { v: 0, q: 0 }; porForn[kf].v += v; porForn[kf].q++;
+                });
+                const cats = Object.entries(porCat).sort((a, b) => b[1].v - a[1].v);
                 const topo = Object.entries(porForn).sort((a, b) => b[1].v - a[1].v).slice(0, 8);
                 const periodo = fm ? mesLabel(fm) : "todo o período";
                 res.innerHTML =
@@ -72,6 +84,12 @@
                      <div class="flex justify-between py-0.5"><span class="text-slate-500">Notas enviadas</span><b class="text-slate-800">${lista.length}</b></div>
                      <div class="flex justify-between py-0.5"><span class="text-slate-500">Valor total</span><b class="text-emerald-700">${brl(total)}</b></div>
                      ${semValor ? `<div class="flex justify-between py-0.5"><span class="text-amber-600">Sem valor informado</span><b class="text-amber-700">${semValor}</b></div>` : ""}
+                     <div class="mt-2 pt-2 border-t border-slate-100"><p class="text-[10px] font-bold text-slate-400 uppercase mb-1">Essenciais para a operação</p>
+                     <div class="flex justify-between py-0.5"><span class="text-emerald-700">● Essenciais <span class="text-slate-400">(${essQ})</span></span><b class="text-emerald-700 shrink-0">${brl(essV)}</b></div>
+                     <div class="flex justify-between py-0.5"><span class="text-slate-600">○ Não essenciais <span class="text-slate-400">(${naoQ})</span></span><b class="text-slate-700 shrink-0">${brl(naoV)}</b></div>
+                     ${aClassificar ? `<div class="flex justify-between py-0.5"><span class="text-amber-600">A classificar</span><b class="text-amber-700">${aClassificar}</b></div>` : ""}</div>
+                     <div class="mt-2 pt-2 border-t border-slate-100"><p class="text-[10px] font-bold text-slate-400 uppercase mb-1">Por categoria</p>
+                     ${cats.map(([k, o]) => `<div class="flex justify-between py-0.5"><span class="text-slate-600 truncate pr-2">${esc(k)} <span class="text-slate-400">(${o.q})</span></span><b class="text-slate-800 shrink-0">${brl(o.v)}</b></div>`).join("")}</div>
                      <div class="mt-2 pt-2 border-t border-slate-100"><p class="text-[10px] font-bold text-slate-400 uppercase mb-1">Por fornecedor / tipo</p>
                      ${topo.map(([k, o]) => `<div class="flex justify-between py-0.5"><span class="text-slate-600 truncate pr-2">${esc(k)} <span class="text-slate-400">(${o.q})</span></span><b class="text-slate-800 shrink-0">${brl(o.v)}</b></div>`).join("")}</div>`;
                 res.classList.remove('hidden');
@@ -91,9 +109,16 @@
                         <div class="min-w-0 flex-1 text-xs">
                             <div class="font-bold text-slate-800 truncate">${esc(n.clienteNome) || "cliente"}</div>
                             <div class="text-slate-500 truncate">${esc(n.fornecedor) || "Nota fiscal"}</div>
-                            <div class="text-slate-500">${dataBR(n.data)}${n.valor ? " · " + brl(n.valor) : ""}</div>
-                            ${n.obs ? `<div class="text-[11px] text-slate-400 truncate">${esc(n.obs)}</div>` : ""}
-                            ${souMaster ? `<button onclick="editarNota('${n.id}')" class="mt-1 text-[11px] font-bold text-blue-700 hover:text-blue-900">✏️ Editar valor</button>` : ""}
+                            <div class="text-slate-500">${n.dataEmissao ? "Emitida " + dataBR(n.dataEmissao) : dataBR(n.data)}${n.valor ? " · " + brl(n.valor) : ""}</div>
+                            ${n.resumoItens ? `<div class="text-[11px] text-slate-400 truncate">${esc(n.resumoItens)}</div>` : (n.obs ? `<div class="text-[11px] text-slate-400 truncate">${esc(n.obs)}</div>` : "")}
+                            <div class="flex flex-wrap items-center gap-1 mt-1">
+                                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${n.categoria ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-400"}">${n.categoria ? esc(n.categoria) : "Sem categoria"}</span>
+                                ${n.essencial === true ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">● Essencial</span>' : n.essencial === false ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">○ Não essencial</span>' : ""}
+                            </div>
+                            <div class="flex items-center gap-3 mt-1">
+                                <button onclick="identificar('${n.id}')" class="text-[11px] font-bold text-indigo-700 hover:text-indigo-900">🏷️ Identificar</button>
+                                ${souMaster ? `<button onclick="editarNota('${n.id}')" class="text-[11px] font-bold text-blue-700 hover:text-blue-900">✏️ Editar valor</button>` : ""}
+                            </div>
                         </div>
                         ${podeExcluir ? `<button onclick="excluir('${n.id}')" class="text-red-400 hover:text-red-600 text-sm self-start">🗑</button>` : ""}
                     </div>
@@ -109,6 +134,35 @@
             document.getElementById('modal').classList.remove('hidden');
         };
         window.fecharModal = () => document.getElementById('modal').classList.add('hidden');
+
+        // ---- Identificar / categorizar a nota ----
+        window.identificar = (id) => {
+            const n = notas.find(x => x.id === id); if (!n) return;
+            idAtual = id;
+            idEss = (typeof n.essencial === "boolean") ? n.essencial : null;
+            document.getElementById('id-forn').innerText = (esc(n.fornecedor) || "Nota") + (n.clienteNome ? " · " + esc(n.clienteNome) : "");
+            const selCat = document.getElementById('id-cat');
+            selCat.innerHTML = '<option value="">Sem categoria</option>' + CATEGORIAS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+            selCat.value = n.categoria || "";
+            pintarEss();
+            document.getElementById('modal-id').classList.remove('hidden');
+        };
+        window.setEss = (v) => { idEss = (idEss === v) ? null : v; pintarEss(); };
+        function pintarEss() {
+            const sim = document.getElementById('id-ess-sim'), nao = document.getElementById('id-ess-nao');
+            sim.className = "py-2 rounded-lg text-xs font-bold border " + (idEss === true ? "bg-emerald-600 text-white border-emerald-600" : "bg-white text-slate-600 border-slate-200");
+            nao.className = "py-2 rounded-lg text-xs font-bold border " + (idEss === false ? "bg-slate-700 text-white border-slate-700" : "bg-white text-slate-600 border-slate-200");
+        }
+        window.fecharId = () => document.getElementById('modal-id').classList.add('hidden');
+        window.salvarId = async () => {
+            if (!idAtual) return;
+            const cat = document.getElementById('id-cat').value;
+            try {
+                await updateDoc(doc(db, "empresas", empresaId, "notas_fiscais", idAtual), { categoria: cat, essencial: idEss });
+                const n = notas.find(x => x.id === idAtual); if (n) { n.categoria = cat; n.essencial = idEss; }
+                fecharId(); render();
+            } catch (e) { alert("Erro ao salvar: " + e.message); }
+        };
 
         // Master edita o valor de uma nota: atualiza a nota + a despesa no caixa do cliente + a do relatório semanal.
         window.editarNota = async (id) => {
@@ -144,6 +198,24 @@
         <div class="max-w-full max-h-[90vh] flex flex-col items-center">
             <img id="modal-img" class="max-w-full max-h-[85vh] rounded-lg object-contain">
             <button onclick="fecharModal()" class="mt-3 bg-white text-slate-800 font-bold px-4 py-2 rounded-lg text-sm">Fechar</button>
+        </div>
+    </div>
+
+    <div id="modal-id" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onclick="if(event.target===this)fecharId()">
+        <div class="bg-white rounded-2xl p-4 w-full max-w-xs">
+            <h3 class="font-black text-slate-800 text-sm">Identificar nota</h3>
+            <p id="id-forn" class="text-[11px] text-slate-500 mb-3 truncate">—</p>
+            <label class="text-[11px] font-bold text-slate-600">Categoria do gasto</label>
+            <select id="id-cat" class="w-full mt-1 mb-3 p-2 border rounded-lg text-sm outline-none focus:ring-2 focus:ring-indigo-400"></select>
+            <label class="text-[11px] font-bold text-slate-600">É essencial para a operação?</label>
+            <div class="grid grid-cols-2 gap-2 mt-1 mb-4">
+                <button type="button" id="id-ess-sim" onclick="setEss(true)" class="py-2 rounded-lg text-xs font-bold border bg-white text-slate-600 border-slate-200">Essencial</button>
+                <button type="button" id="id-ess-nao" onclick="setEss(false)" class="py-2 rounded-lg text-xs font-bold border bg-white text-slate-600 border-slate-200">Não essencial</button>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="fecharId()" class="flex-1 py-2.5 rounded-xl text-sm font-bold bg-slate-100 text-slate-600">Cancelar</button>
+                <button onclick="salvarId()" class="flex-1 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 text-white">Salvar</button>
+            </div>
         </div>
     </div>
 
