@@ -1,5 +1,6 @@
-// Leitura automática de nota fiscal com IA de visão (Claude).
+// Leitura automática de nota fiscal com IA de visão (Google Gemini).
 // Recebe a imagem/PDF (dataURL base64) + ID token do Firebase, devolve os dados estruturados.
+// Camada gratuita: use uma GEMINI_API_KEY do Google AI Studio (aistudio.google.com/app/apikey).
 const admin = require('firebase-admin');
 
 if (!admin.apps.length) {
@@ -23,8 +24,7 @@ const INSTR =
   '- "categoria": a categoria do gasto, escolhendo UMA desta lista exata: ' + JSON.stringify(CATEGORIAS) + '. Se não tiver certeza, "".\n' +
   '- "essencial": true se for compra essencial para a operação de um restaurante/lanchonete (insumos, embalagens, energia, aluguel, etc.), false se for supérfluo, null se incerto.\n' +
   '- "resumoItens": um resumo curto (até 120 caracteres) do que foi comprado.\n' +
-  '- "confianca": "alta", "media" ou "baixa" conforme a legibilidade.\n' +
-  'Exemplo de resposta: {"fornecedor":"Hortifruti Silva","cnpj":"12345678000190","valorTotal":245.90,"dataEmissao":"2026-11-28","categoria":"Insumos / Mercadoria","essencial":true,"resumoItens":"Verduras e legumes","confianca":"alta"}';
+  '- "confianca": "alta", "media" ou "baixa" conforme a legibilidade.';
 
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -33,8 +33,8 @@ module.exports = async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'método não permitido' });
 
-  const KEY = process.env.ANTHROPIC_API_KEY || '';
-  if (!KEY) return res.status(200).json({ ok: false, aviso: 'ANTHROPIC_API_KEY não configurada' });
+  const KEY = process.env.GEMINI_API_KEY || '';
+  if (!KEY) return res.status(200).json({ ok: false, aviso: 'GEMINI_API_KEY não configurada' });
   if (!admin.apps.length) return res.status(500).json({ error: 'firebase-admin não configurado' });
 
   const authz = req.headers['authorization'] || '';
@@ -52,30 +52,26 @@ module.exports = async (req, res) => {
   const m = /^data:([^;]+);base64,(.*)$/s.exec(image);
   if (!m) return res.status(400).json({ error: 'formato de imagem inválido' });
   const mediaType = m[1], data = m[2];
-  const ehPdf = /pdf/i.test(mediaType);
 
-  const bloco = ehPdf
-    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
-    : { type: 'image', source: { type: 'base64', media_type: mediaType, data } };
-
-  const model = process.env.OCR_MODEL || 'claude-haiku-5-5';
+  const model = process.env.OCR_MODEL || 'gemini-2.5-flash';
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(KEY);
   try {
-    const resp = await fetch('https://api.anthropic.com/v1/messages', {
+    const resp = await fetch(url, {
       method: 'POST',
-      headers: { 'x-api-key': KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        model, max_tokens: 700, temperature: 0,
-        messages: [{ role: 'user', content: [bloco, { type: 'text', text: INSTR }] }]
+        contents: [{ parts: [{ inline_data: { mime_type: mediaType, data } }, { text: INSTR }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 800, responseMimeType: 'application/json' }
       })
     });
     if (!resp.ok) {
       const txt = await resp.text();
-      console.error('Anthropic erro', resp.status, txt);
+      console.error('Gemini erro', resp.status, txt);
       return res.status(200).json({ ok: false, aviso: 'falha na leitura (' + resp.status + ')' });
     }
     const out = await resp.json();
     let texto = '';
-    try { texto = (out.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim(); } catch (e) {}
+    try { texto = (out.candidates[0].content.parts || []).map(p => p.text || '').join('').trim(); } catch (e) {}
     texto = texto.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
     let dados;
     try { dados = JSON.parse(texto); } catch (e) {
