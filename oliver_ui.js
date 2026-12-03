@@ -157,6 +157,8 @@
               '<a href="#" id="oliver-sair" style="color:#64748b;font-size:10px;text-decoration:none">Sair</a></div>' +
             '</div>';
 
+        var antigo = document.querySelector("aside.oliver-sidebar");
+        if (antigo) antigo.remove();
         document.body.insertBefore(aside, document.body.firstChild);
 
         // Recolher/expandir seções da sidebar (lembra a escolha)
@@ -391,6 +393,8 @@
             aplicarModo();
             window.addEventListener("resize", aplicarModo);
             montarMascoteGlobal();
+            // Permite remontar a sidebar quando as permissões chegam depois (ex.: app.html após o Firebase responder)
+            window.oliverRefreshSidebar = function () { montarSidebar(); aplicarModo(); };
         }
 
         // ---- Rodapé: crédito + WhatsApp ----
