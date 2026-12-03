@@ -22,6 +22,7 @@
         let basePath = null, nomeAlvo = "", isConsultoria = false, minhaEmpresa = null;
         let modo = "semana"; // "semana" | "mes"
         let fechamentos = [], despesas = [], refData = new Date();
+        let notasOrg = null; // notas da loja lidas direto (null = não carregou; aí usa fechamento_despesas como está)
         let chartDia = null, chartForma = null, chartAnalise = null, porDiaPed = [0, 0, 0, 0, 0, 0, 0];
 
         const brl = (v) => (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -82,6 +83,20 @@
                 fechamentos = sf.docs.map(x => x.data()).filter(f => f.data);
                 despesas = sd.docs.map(x => x.data()).filter(d => d.data);
             } catch (e) { alert("Erro ao carregar: " + e.message); return; }
+            // Notas da loja: a consultoria lê direto da empresa e soma como despesa (independe de terem ido pro fechamento).
+            notasOrg = null;
+            if (isConsultoria && minhaEmpresa && basePath[0] === "organizacoes") {
+                const orgId = basePath[1];
+                let membros = [];
+                try { const od = await getDoc(doc(db, "organizacoes", orgId)); if (od.exists()) membros = Object.keys(od.data().membros || {}); } catch (e) {}
+                try {
+                    const ns = await getDocs(collection(db, "empresas", minhaEmpresa, "notas_fiscais"));
+                    notasOrg = ns.docs.map(x => x.data())
+                        .filter(n => n.orgId === orgId || membros.includes(n.clienteId) || membros.includes(n.enviadoPorUid))
+                        .map(n => ({ valor: Number(n.valor) || 0, data: (n.data || n.dataEmissao || (n.criadoEm || "").slice(0, 10)) }))
+                        .filter(n => n.data);
+                } catch (e) { notasOrg = null; }
+            }
             document.getElementById('relatorio').classList.remove('hidden');
             render();
         }
@@ -115,11 +130,14 @@
         function agregar(ini, fim) {
             const noIntervalo = (s) => s >= ini && s <= fim;
             const fs = fechamentos.filter(f => noIntervalo(f.data));
-            const ds = despesas.filter(d => noIntervalo(d.data));
+            // Quando lemos as notas direto, tiramos as despesas de origem "nota" do fechamento pra não contar duas vezes.
+            let ds = despesas.filter(d => noIntervalo(d.data));
             const soma = (arr, k) => arr.reduce((s, x) => s + (Number(x[k]) || 0), 0);
             const faturamento = soma(fs, "faturamentoTotal");
             const pedidos = soma(fs, "quantidadePedidos");
-            const desp = soma(ds, "valor");
+            let despNotas = 0;
+            if (notasOrg) { ds = ds.filter(d => d.origem !== "nota"); despNotas = soma(notasOrg.filter(n => noIntervalo(n.data)), "valor"); }
+            const desp = soma(ds, "valor") + despNotas;
             return {
                 faturamento, pedidos, ticket: pedidos > 0 ? faturamento / pedidos : 0,
                 formas: { Dinheiro: soma(fs, "dinheiro"), Crédito: soma(fs, "credito"), Débito: soma(fs, "debito"), PIX: soma(fs, "pix"), iFood: soma(fs, "ifood") },
