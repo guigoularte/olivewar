@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Oliver - Relatório Semanal</title>
+    <title>Oliver - Relatório de Vendas</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="oliver_ui.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -20,6 +20,7 @@
         const db = getFirestore(app);
 
         let basePath = null, nomeAlvo = "", isConsultoria = false, minhaEmpresa = null;
+        let modo = "semana"; // "semana" | "mes"
         let fechamentos = [], despesas = [], refData = new Date();
         let chartDia = null, chartForma = null, chartAnalise = null, porDiaPed = [0, 0, 0, 0, 0, 0, 0];
 
@@ -31,6 +32,7 @@
         function segunda(d) { const x = new Date(d); const dia = (x.getDay() + 6) % 7; x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - dia); return x; }
         const ymd = (d) => d.toISOString().slice(0, 10);
         const dMes = (s) => { const d = new Date(s + "T00:00:00"); return isNaN(d) ? s : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }); };
+        const capitaliza = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 
         onAuthStateChanged(auth, async (user) => {
             if (!user) { window.location.href = "login.html"; return; }
@@ -84,7 +86,31 @@
             render();
         }
 
-        window.mudarSemana = (delta) => { refData.setDate(refData.getDate() + delta * 7); render(); };
+        window.mudarPeriodo = (delta) => {
+            if (modo === "mes") refData.setMonth(refData.getMonth() + delta);
+            else refData.setDate(refData.getDate() + delta * 7);
+            render();
+        };
+        window.setModo = (m) => {
+            if (modo === m) return;
+            modo = m; refData = new Date();
+            document.getElementById('modo-semana').className = modoCls(m === "semana");
+            document.getElementById('modo-mes').className = modoCls(m === "mes");
+            render();
+        };
+        const modoCls = (ativo) => "flex-1 py-2 rounded-lg text-xs font-bold transition " + (ativo ? "bg-emerald-600 text-white shadow" : "bg-white text-slate-500 border border-slate-200");
+
+        // Intervalo [ini, fim] (Date) conforme o modo e refData
+        function rangeAtual() {
+            const r = new Date(refData);
+            if (modo === "mes") { const y = r.getFullYear(), m = r.getMonth(); return [new Date(y, m, 1), new Date(y, m + 1, 0)]; }
+            const i = segunda(r); const f = new Date(i); f.setDate(f.getDate() + 6); return [i, f];
+        }
+        function rangeAnterior() {
+            const r = new Date(refData);
+            if (modo === "mes") { const y = r.getFullYear(), m = r.getMonth(); return [new Date(y, m - 1, 1), new Date(y, m, 0)]; }
+            const [i] = rangeAtual(); const ia = new Date(i); ia.setDate(ia.getDate() - 7); const fa = new Date(i); fa.setDate(fa.getDate() - 1); return [ia, fa];
+        }
 
         function agregar(ini, fim) {
             const noIntervalo = (s) => s >= ini && s <= fim;
@@ -103,25 +129,26 @@
 
         let dadosPDF = null;
         function render() {
-            const ini = segunda(refData);
-            const fim = new Date(ini); fim.setDate(fim.getDate() + 6);
-            const iniStr = ymd(ini), fimStr = ymd(fim);
+            const [ini, fim] = rangeAtual();
+            const iniStr = ymdL(ini), fimStr = ymdL(fim);
             const atual = agregar(iniStr, fimStr);
-            // semana anterior
-            const iniA = new Date(ini); iniA.setDate(iniA.getDate() - 7);
-            const fimA = new Date(ini); fimA.setDate(fimA.getDate() - 1);
-            const anterior = agregar(ymd(iniA), ymd(fimA));
+            // período anterior (semana ou mês)
+            const [iniA, fimA] = rangeAnterior();
+            const anterior = agregar(ymdL(iniA), ymdL(fimA));
             const varPct = anterior.faturamento > 0 ? ((atual.faturamento - anterior.faturamento) / anterior.faturamento) * 100 : null;
 
-            document.getElementById('semana-label').innerText = "Semana de " + dMes(iniStr) + " a " + dMes(fimStr);
+            document.getElementById('semana-label').innerText = modo === "mes"
+                ? capitaliza(refData.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))
+                : "Semana de " + dMes(iniStr) + " a " + dMes(fimStr);
             document.getElementById('kpi-fat').innerText = brl(atual.faturamento);
             document.getElementById('kpi-ped').innerText = atual.pedidos;
             document.getElementById('kpi-ticket').innerText = brl(atual.ticket);
             document.getElementById('kpi-desp').innerText = brl(atual.despesas);
             document.getElementById('kpi-saldo').innerText = brl(atual.saldo);
             const cmp = document.getElementById('kpi-comp');
-            if (varPct === null) { cmp.innerHTML = '<span class="text-slate-400">sem semana anterior</span>'; }
-            else { const up = varPct >= 0; cmp.innerHTML = `<span class="${up ? 'text-emerald-600' : 'text-red-600'} font-black">${up ? '▲' : '▼'} ${Math.abs(varPct).toFixed(0)}%</span> <span class="text-slate-400">vs semana anterior (${brl(anterior.faturamento)})</span>`; }
+            const refTxt = modo === "mes" ? "mês anterior" : "semana anterior";
+            if (varPct === null) { cmp.innerHTML = `<span class="text-slate-400">sem ${refTxt}</span>`; }
+            else { const up = varPct >= 0; cmp.innerHTML = `<span class="${up ? 'text-emerald-600' : 'text-red-600'} font-black">${up ? '▲' : '▼'} ${Math.abs(varPct).toFixed(0)}%</span> <span class="text-slate-400">vs ${refTxt} (${brl(anterior.faturamento)})</span>`; }
 
             // por dia (faturamento + pedidos)
             const porDia = [0, 0, 0, 0, 0, 0, 0];
@@ -223,9 +250,12 @@
             const { iniStr, fimStr, atual, anterior, varPct, porDia } = dadosPDF;
             const { jsPDF } = window.jspdf;
             const pdf = new jsPDF();
-            let y = oliverPdfHeader(pdf, "Relatório Semanal", nomeAlvo || "");
+            let y = oliverPdfHeader(pdf, "Relatório de Vendas", nomeAlvo || "");
             pdf.setFontSize(11); pdf.setTextColor(0, 0, 0);
-            pdf.text("Semana de " + dMes(iniStr) + " a " + dMes(fimStr), 14, y); y += 8;
+            const periodoTxt = modo === "mes"
+                ? capitaliza(refData.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))
+                : "Semana de " + dMes(iniStr) + " a " + dMes(fimStr);
+            pdf.text(periodoTxt, 14, y); y += 8;
             const linha = (r, v) => { pdf.setFont("helvetica", "normal"); pdf.setTextColor(90, 90, 90); pdf.text(r, 14, y); pdf.setTextColor(0, 0, 0); pdf.setFont("helvetica", "bold"); pdf.text(String(v), 120, y); y += 7; };
             linha("Faturamento total", brl(atual.faturamento));
             if (varPct !== null) linha("Variação vs semana anterior", (varPct >= 0 ? "+" : "") + varPct.toFixed(0) + "% (" + brl(anterior.faturamento) + ")");
@@ -239,7 +269,7 @@
             y += 2; pdf.setFont("helvetica", "bold"); pdf.text("Por forma de pagamento", 14, y); y += 7;
             Object.entries(atual.formas).forEach(([k, v]) => linha("  " + k, brl(v)));
             oliverPdfFooter(pdf);
-            pdf.save("relatorio-semanal.pdf");
+            pdf.save(modo === "mes" ? "relatorio-vendas-mensal.pdf" : "relatorio-vendas-semanal.pdf");
         };
     </script>
 </head>
@@ -248,8 +278,13 @@
         <div id="conteudo" class="hidden overflow-y-auto flex-1">
             <div class="flex items-center justify-between mb-3">
                 <a href="app.html" class="text-emerald-800 font-bold text-sm">← Voltar</a>
-                <h1 class="text-base font-black text-emerald-900">Relatório Semanal</h1>
+                <h1 class="text-base font-black text-emerald-900">Relatório de Vendas</h1>
                 <div class="w-8"></div>
+            </div>
+
+            <div class="flex gap-2 mb-3">
+                <button id="modo-semana" onclick="setModo('semana')" class="flex-1 py-2 rounded-lg text-xs font-bold transition bg-emerald-600 text-white shadow">Semanal</button>
+                <button id="modo-mes" onclick="setModo('mes')" class="flex-1 py-2 rounded-lg text-xs font-bold transition bg-white text-slate-500 border border-slate-200">Mensal</button>
             </div>
 
             <div id="bloco-sel" class="hidden mb-2">
@@ -261,9 +296,9 @@
 
             <div id="relatorio" class="hidden">
                 <div class="flex items-center justify-between bg-white rounded-xl border border-slate-200 p-2 mb-3">
-                    <button onclick="mudarSemana(-1)" class="px-3 py-1 text-emerald-700 font-black text-lg">‹</button>
+                    <button onclick="mudarPeriodo(-1)" class="px-3 py-1 text-emerald-700 font-black text-lg">‹</button>
                     <span id="semana-label" class="text-xs font-bold text-slate-700">—</span>
-                    <button onclick="mudarSemana(1)" class="px-3 py-1 text-emerald-700 font-black text-lg">›</button>
+                    <button onclick="mudarPeriodo(1)" class="px-3 py-1 text-emerald-700 font-black text-lg">›</button>
                 </div>
 
                 <div class="grid grid-cols-2 lg:grid-cols-3 gap-2 mb-3">
@@ -295,7 +330,7 @@
                     <div id="analise-tabela" class="mt-2 overflow-x-auto"></div>
                 </div>
 
-                <button onclick="baixarPDF()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl text-sm">📄 Baixar PDF da semana</button>
+                <button onclick="baixarPDF()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl text-sm">📄 Baixar PDF</button>
             </div>
         </div>
     </div>

@@ -56,7 +56,7 @@
 
         { href: "relatorios.html", label: "Escrever Relatórios", icon: "fa-pen-to-square", key: "relatorios", padrao: false, sec: "Relatórios" },
         { href: "relatorios_view.html", label: "Relatórios & DRE", icon: "fa-file-invoice", key: "relatoriosHistorico", padrao: true, sec: "Relatórios" },
-        { href: "relatorio_semanal.html", label: "Relatório Semanal", icon: "fa-calendar-week", key: "fechamentoCaixa", padrao: false, sec: "Relatórios" },
+        { href: "relatorio_semanal.html", label: "Relatório de Vendas", icon: "fa-calendar-week", vendasRel: true, sec: "Relatórios" },
         { href: "notas_recebidas.html", label: "Notas Recebidas", icon: "fa-inbox", key: "relatorios", padrao: false, sec: "Relatórios" },
 
         { href: "admin.html", label: "Painel Master", icon: "fa-shield-halved", master: true, sec: "Sistema" },
@@ -76,6 +76,7 @@
         if (l.orgLink) return !!(p.master || (p.func && p.func.relatorios) || p.org);
         if (l.prosp) return !!(p.prosp && (p.master || (p.func && p.func.relatorios)));
         if (l.consultoria) return !!(p.master || (p.func && p.func.relatorios));
+        if (l.vendasRel) return !!(p.master || (p.func && (p.func.relatorios || p.func.fechamentoCaixa)));
         if (l.clienteOnly) return !(p.master || (p.func && p.func.relatorios));
         if (l.key) return p.master || ((l.key in (p.func || {})) ? p.func[l.key] : l.padrao);
         return true;
