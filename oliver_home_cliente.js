@@ -8,6 +8,7 @@
 // já criadas no Oliver (envio de nota -> pré-lançamento, conciliação, fluxo de caixa,
 // itens para resolver). Nada de dado inventado: os números vêm do Firestore do cliente.
 import { collection, getDocs, getDoc, addDoc, updateDoc, deleteDoc, doc, query, where, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { lerNotaLocal } from "./oliver_ocr.js?v=1";
 
 const esc = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const brl = (n) => Number(n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -1214,20 +1215,15 @@ export async function renderHomeCliente(opts) {
             const preview = root.querySelector('[data-el="preview"]');
             const campos = root.querySelector('[data-el="campos"]');
             const lerNotaAuto = async (root, status) => {
-                const img = fotoPronta;
+                const img = fotoPronta, tipo = arquivoTipo;
                 if (!img) return;
                 const antes = status.innerText;
+                if (tipo === "pdf") { status.innerHTML = antes + ' <span class="text-slate-400">— leitura automática só para foto; preencha os dados</span>'; return; }
                 status.innerHTML = '<span class="text-orange-600">🔍 Oliver está lendo a nota…</span>';
                 try {
-                    const authMod = await import("https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js");
-                    const usr = authMod.getAuth().currentUser;
-                    if (!usr) { status.innerText = antes; return; }
-                    const tk = await usr.getIdToken();
-                    const r = await fetch("/api/ocr-nota", { method: "POST", headers: { "Authorization": "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ image: img }) });
-                    const j = await r.json().catch(() => ({}));
+                    const d = await lerNotaLocal(img, tipo, (p) => { status.innerHTML = '<span class="text-orange-600">🔍 Lendo a nota… ' + Math.round(p * 100) + '%</span>'; });
                     if (img !== fotoPronta) return; // o cliente já trocou de arquivo
-                    if (!j || !j.ok || !j.dados) { status.innerHTML = antes + ' <span class="text-slate-400">— ' + (j && j.aviso ? String(j.aviso) : "não consegui ler; preencha os dados abaixo") + '</span>'; return; }
-                    const d = j.dados;
+                    if (!d) { status.innerHTML = antes + ' <span class="text-slate-400">— não consegui ler; preencha os dados abaixo</span>'; return; }
                     notaOCR = { dataEmissao: d.dataEmissao || "", categoria: d.categoria || "", essencial: (typeof d.essencial === "boolean" ? d.essencial : null), cnpj: d.cnpj || "", resumoItens: d.resumoItens || "" };
                     const fEl = root.querySelector('[data-el="fornecedor"]');
                     const vEl = root.querySelector('[data-el="valor"]');

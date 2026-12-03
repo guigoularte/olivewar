@@ -6,10 +6,12 @@
     <title>Oliver - Notas Fiscais Recebidas</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="oliver_ui.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { getFirestore, collection, getDocs, getDoc, doc, deleteDoc, updateDoc, query, where } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { lerNotaLocal } from "./oliver_ocr.js?v=1";
 
         const firebaseConfig = { apiKey: "AIzaSyAa24q8CNHHtVZxX7_ooVtCmvxGu2IGykY", authDomain: "olivewar-1e5e2.firebaseapp.com", projectId: "olivewar-1e5e2", storageBucket: "olivewar-1e5e2.firebasestorage.app", messagingSenderId: "437889793363", appId: "1:437889793363:web:508e445177eb06f6e435a6", measurementId: "G-GGB4C2X6TL" };
         const app = initializeApp(firebaseConfig);
@@ -170,11 +172,10 @@
         let ultimoAviso = "";
         async function lerUma(n) {
             if (!n || !n.foto) return false;
-            const tk = await auth.currentUser.getIdToken();
-            const r = await fetch("/api/ocr-nota", { method: "POST", headers: { "Authorization": "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ image: n.foto }) });
-            const j = await r.json().catch(() => ({}));
-            if (!j || !j.ok || !j.dados) { ultimoAviso = (j && j.aviso) ? j.aviso : ""; return false; }
-            const d = j.dados;
+            const tipo = (n.arquivoTipo === "pdf" || String(n.foto).startsWith("data:application/pdf")) ? "pdf" : "image";
+            if (tipo === "pdf") { ultimoAviso = "leitura automática só para foto (PDF não suportado)"; return false; }
+            const d = await lerNotaLocal(n.foto, tipo);
+            if (!d) { ultimoAviso = "não reconheci os dados nesta imagem"; return false; }
             const upd = {};
             if (d.categoria) upd.categoria = d.categoria;
             if (typeof d.essencial === "boolean") upd.essencial = d.essencial;
@@ -216,7 +217,7 @@
             const fm = document.getElementById('filtro-mes').value;
             const alvo = notas.filter(n => (!fq || (n.clienteNome || "—") === fq) && (!fm || (n.data || n.criadoEm || "").slice(0, 7) === fm) && n.foto && !n.categoria);
             if (!alvo.length) { document.getElementById('ia-status').innerText = "Nenhuma nota pendente de leitura neste filtro."; return; }
-            if (!confirm("Ler " + alvo.length + " nota(s) com IA? Cada nota tem um custo de API.")) return;
+            if (!confirm("Ler " + alvo.length + " nota(s) no aparelho? É gratuito, mas pode levar alguns segundos por nota.")) return;
             lendoLote = true;
             const btn = document.getElementById('btn-ia'); if (btn) btn.disabled = true;
             const st = document.getElementById('ia-status');

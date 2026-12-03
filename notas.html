@@ -6,10 +6,12 @@
     <title>Oliver - Notas Fiscais</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="oliver_ui.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { getFirestore, collection, getDocs, getDoc, doc, addDoc, updateDoc, query, where } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { lerNotaLocal } from "./oliver_ocr.js?v=1";
 
         const firebaseConfig = { apiKey: "AIzaSyAa24q8CNHHtVZxX7_ooVtCmvxGu2IGykY", authDomain: "olivewar-1e5e2.firebaseapp.com", projectId: "olivewar-1e5e2", storageBucket: "olivewar-1e5e2.firebasestorage.app", messagingSenderId: "437889793363", appId: "1:437889793363:web:508e445177eb06f6e435a6", measurementId: "G-GGB4C2X6TL" };
         const app = initializeApp(firebaseConfig);
@@ -79,16 +81,14 @@
         };
 
         async function lerNotaAuto(st) {
-            const img = fotoPronta; if (!img) return;
+            const img = fotoPronta, tipo = arquivoTipo; if (!img) return;
             const antes = st.innerText;
+            if (tipo === "pdf") { st.innerText = antes + " — leitura automática só para foto; preencha os dados"; return; }
             st.innerHTML = '<span style="color:#ea580c">🔍 Oliver está lendo a nota…</span>';
             try {
-                const tk = await auth.currentUser.getIdToken();
-                const r = await fetch("/api/ocr-nota", { method: "POST", headers: { "Authorization": "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ image: img }) });
-                const j = await r.json().catch(() => ({}));
+                const d = await lerNotaLocal(img, tipo, (p) => { st.innerHTML = '<span style="color:#ea580c">🔍 Lendo a nota… ' + Math.round(p * 100) + '%</span>'; });
                 if (img !== fotoPronta) return;
-                if (!j || !j.ok || !j.dados) { st.innerText = antes + " — " + ((j && j.aviso) ? j.aviso : "não consegui ler; preencha os dados abaixo"); return; }
-                const d = j.dados;
+                if (!d) { st.innerText = antes + " — não consegui ler; preencha os dados abaixo"; return; }
                 notaOCR = { dataEmissao: d.dataEmissao || "", categoria: d.categoria || "", essencial: (typeof d.essencial === "boolean" ? d.essencial : null), cnpj: d.cnpj || "", resumoItens: d.resumoItens || "" };
                 const fEl = document.getElementById('fornecedor'), vEl = document.getElementById('valor');
                 if (fEl && !fEl.value.trim() && d.fornecedor) fEl.value = d.fornecedor;
